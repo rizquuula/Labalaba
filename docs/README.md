@@ -1,16 +1,25 @@
-# Labalaba — User Documentation
+# Labalaba documentation
 
-**A modern, cross-platform process manager with a glassmorphism desktop UI.**
+[Open the documentation site](https://rizquuula.github.io/Labalaba/) or [browse the English guides on GitHub](./en/README.md). The [Indonesian guides](./id/README.md) cover an earlier version.
 
-Spawn, monitor, and control any program — binaries, scripts, or Python apps — from one beautiful desktop window. Labalaba keeps your tasks running in the background while you stay in control.
+## Work on the site
 
-This is the **end-user guide**. Choose your language:
+Use Node.js 22 and npm. From the repository root, run the following commands.
 
-| Language | Documentation |
-|---|---|
-| 🇬🇧 **English** | [Read the docs →](./en/README.md) |
-| 🇮🇩 **Bahasa Indonesia** | [Baca dokumentasi →](./id/README.md) |
+```sh
+npm --prefix docs ci
+npm --prefix docs run dev
+```
 
----
+Open the local address printed by VitePress, including the `/Labalaba/` project path. Edit the Markdown in `docs/en/`. Add new guides to `docs/.vitepress/config.mts` and the [guide index](./en/README.md). Use relative `.md` links so the same pages work on GitHub.
 
-> Looking to build from source or contribute? See the project [`README.md`](../README.md) and `CONTRIBUTING.md` in the repository root.
+```sh
+npm --prefix docs run build
+npm --prefix docs run preview
+```
+
+The static site is generated in `docs/.vitepress/dist/`. Check the preview in both themes and test local search before publishing. Only the English source directory and the shared public assets under `assets/` are used for the site.
+
+## Publishing
+
+The [release workflow](../.github/workflows/release.yml) publishes the documentation after the desktop release succeeds. The Pages environment must allow version tags. Normal branch pushes and pull requests leave the live site unchanged.

@@ -1,84 +1,47 @@
-# FAQ
+# Frequently asked questions
 
-Answers to the most common questions about Labalaba.
+## Is Labalaba open source?
 
----
+Yes. The source is available under the MIT License, which permits use, modification, and distribution under its terms.
 
-**Is Labalaba free and open source?**
+## Which platforms can I install it on?
 
-Yes. Labalaba is MIT licensed and free to use, modify, and distribute. The source code is available on GitHub at `https://github.com/rizquuula/labalaba`.
+The release workflow builds Windows packages for x64 and x86, Linux packages for x64 and ARM64, and macOS packages for Apple silicon. Choose the package that matches your computer. [Installation](./installation.md)
 
----
+## Can I use Labalaba without the desktop app?
 
-**What platforms does Labalaba support?**
+Yes. The desktop app starts or connects to the bundled daemon for you. To work entirely in a terminal, keep the CLI and companion daemon together and run `labalaba-cli daemon start`. They use a local connection on `127.0.0.1` and the same task files as the desktop app under the same user account. [Command line](./command-line.md)
 
-Windows (x64), Linux (x64, AppImage), and macOS (Intel and Apple Silicon).
+## What happens when I close the window?
 
----
+Closing the window hides it in the system tray. The running daemon continues to monitor tasks and run schedules. **Quit** from the tray exits the desktop app and shuts down the daemon if the app started it. A separately started daemon can continue running.
 
-**Do I need to run a separate server or daemon?**
+Stopping the daemon leaves managed processes running and pauses scheduling and crash recovery. When started again, the daemon checks saved process IDs and resumes monitoring verified survivors. Restart a recovered task when convenient to capture its new output. [Background service](./background-service.md)
 
-No. The engine that monitors and controls your tasks is embedded directly inside the desktop app and starts automatically when you open it. There is nothing else to install or run.
+## Where are tasks and logs stored?
 
----
+The default is a per-user data folder. Open **Settings** and select **Reveal** under **Data Location** to find the active task file or data folder. Custom task and log paths can point elsewhere. [Configuration files](./configuration-files.md#data-directory)
 
-**Where are my tasks and logs stored?**
+## Can I move my setup to another computer?
 
-By default they live in the app's data directory (the same folder as the Labalaba binary). You will find `tasks.yaml` (your task definitions), `settings.yaml` (your preferences), and a `logs/` folder (per-task log files). See [Configuration Files](./configuration-files.md) for details.
+Yes. Back up and copy your task file and settings, and copy the log directory if you need the history. Update paths for the new machine and clear saved process IDs in the destination copy before starting Labalaba. [Edit or back up your configuration](./configuration-files.md#edit-or-back-up-your-configuration)
 
----
+## What do Stopped and Crashed mean?
 
-**Can I move my setup to another computer?**
+**Stopped** includes manual stops, tasks that have yet to start, and captured exits with code 0. **Crashed** indicates an unexpected failure or a previously tracked process that the daemon could no longer find during recovery. [Managing tasks](./managing-tasks.md)
 
-Yes. Copy `tasks.yaml` and `settings.yaml` to the same relative location on the new machine (or wherever your data directory is). Your tasks and settings will be restored the next time you open Labalaba.
+## Why are logs missing for an elevated task?
 
----
+When **Run as Admin** starts a Windows task through UAC, Labalaba can track the process but cannot capture its stdout or stderr. Check the application's own log files if it writes them. [Admin elevation](./admin-elevation.md)
 
-**If I close the window, do my tasks keep running?**
+## Can I run Python without changing PATH?
 
-Closing the Labalaba window exits the app, which also stops the embedded engine. Your tasks will no longer be monitored. When you reopen Labalaba, it checks which of your previously-running processes are still alive by PID and marks them **running** or **crashed** accordingly — but it cannot recapture any output they produced while the app was closed.
+Yes. For a `.py` or `.pyw` script, choose **Custom...** under **Python Runner** and use an absolute interpreter path without spaces, such as `/opt/example/.venv/bin/python`. If the interpreter path contains spaces, select the interpreter as the executable and pass the script path as an argument instead. Named presets such as `python` and `uv run` require the first command to be on the daemon's PATH. [Creating tasks](./creating-tasks.md)
 
----
+## Can I run tasks on a schedule?
 
-**What is the difference between "stopped" and "crashed"?**
+Yes. Set **Cron Schedule** under **Advanced** in the task form. Labalaba accepts standard five-field cron and six-field cron with seconds first. Schedules use UTC, for example `0 9 * * *` runs every day at 09:00 UTC. [Scheduling](./scheduling.md)
 
-- **Stopped** — the task is not running because you stopped it manually, or it has never been started.
-- **Crashed** — the task exited on its own with an error (non-zero exit code). A program that exits cleanly with code 0 is shown as **stopped**, not crashed.
+## How do tasks resume after a reboot?
 
----
-
-**Why are the logs empty for a "Run as Admin" task?**
-
-On Windows, UAC-elevated processes run in a separate security context that prevents Labalaba from capturing their output. This is a Windows limitation — nothing can be done about it from within the app. On macOS and Linux, the **Run as Admin** toggle has no effect; use `sudo` in your command arguments instead. See [Admin Elevation](./admin-elevation.md).
-
----
-
-**Can I run a Python script without changing my PATH?**
-
-Yes. When you set a task's **Executable / Script Path** to a file ending in `.py` or `.pyw`, a **Python Runner** dropdown appears. Choose from `python`, `pythonw`, `uv run`, `pipenv run python`, `poetry run python`, or enter a custom command. Labalaba will use that interpreter to launch your script so you don't have to add anything to your system PATH.
-
----
-
-**Can I run a task on a schedule?**
-
-Yes. Set the **Cron Schedule** field when creating or editing a task. Use a 6-field cron string (seconds, minutes, hours, day-of-month, month, day-of-week) and note that times are UTC. See [Scheduling (Cron)](./scheduling.md) for examples and the full field reference.
-
----
-
-**How do I start tasks automatically when my computer boots?**
-
-Turn on **Launch at login** in Settings (Settings → **Notifications** section → **Launch at login**). Labalaba will open automatically when you log in, and any tasks with **Auto-restart** enabled will resume as usual.
-
----
-
-## Related
-
-- [Getting Started](./getting-started.md)
-- [Creating Tasks](./creating-tasks.md)
-- [Managing Tasks](./managing-tasks.md)
-- [Auto-restart](./auto-restart.md)
-- [Scheduling (Cron)](./scheduling.md)
-- [Admin Elevation](./admin-elevation.md)
-- [Configuration Files](./configuration-files.md)
-- [Troubleshooting](./troubleshooting.md)
-- [Back to home](./README.md)
+Enable **Launch at login** under **Settings**, in **Notifications**, to start the daemon at login. Scheduled tasks wait for their next matching time. To start a specific task at login, configure your OS to run `labalaba-cli daemon start` followed by `labalaba-cli start "Task name"`. Use **Auto-restart** to retry crashes while the daemon is running. [Background service](./background-service.md)

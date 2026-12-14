@@ -1,132 +1,78 @@
 # Installation
 
-Get Labalaba running on your computer — download a pre-built package or build from source.
-
----
-
-## System requirements
-
-| Platform | Minimum requirement |
-|---|---|
-| Windows | Windows 10 or later, x64 |
-| Linux | x64, AppImage-compatible distribution (glibc 2.17+) |
-| macOS | macOS 11 (Big Sur) or later — Intel or Apple Silicon |
-
----
+Install the desktop app for your platform or build Labalaba from source for desktop or terminal use.
 
 ## Download a pre-built release
 
-All releases are published on the [Labalaba GitHub Releases page](https://github.com/rizquuula/labalaba/releases).
+Choose the installer or package that matches your operating system and processor. [GitHub Releases](https://github.com/rizquuula/Labalaba/releases/latest)
 
-| Platform | File type | Notes |
-|---|---|---|
-| Windows x64 | `.msi` installer | Run the installer; no extra tools needed |
-| Linux x64 | `.AppImage` | Single portable file; no installation required |
-| macOS Intel | `.dmg` | Drag to Applications as usual |
-| macOS Apple Silicon (M1/M2/M3) | `.dmg` | Separate build, optimised for ARM |
-
----
-
-## Install by platform
+| Platform | Architecture | Desktop package |
+| --- | --- | --- |
+| Windows | x64 or x86 | `-setup.exe` or `.msi` |
+| Linux | x64 (`amd64` or `x86_64`) or ARM64 (`aarch64` or `arm64`) | `.AppImage`, `.deb`, or `.rpm` |
+| macOS | Apple silicon (`aarch64`) | `.dmg` |
 
 ### Windows
 
-1. Download the `.msi` file for your version.
-2. Double-click the file and follow the installer prompts.
-3. Launch **Labalaba** from the Start menu or your desktop shortcut.
-
-> **Note:** Windows may show a SmartScreen warning for unsigned installers. Click **More info** then **Run anyway** to proceed.
+Run the matching `-setup.exe` or `.msi`, follow the installer prompts, and open **Labalaba** from the Start menu.
 
 ### Linux
 
-1. Download the `.AppImage` file.
-2. Make it executable:
-   ```bash
-   chmod +x Labalaba_*.AppImage
-   ```
-3. Run it:
-   ```bash
-   ./Labalaba_*.AppImage
-   ```
+For an AppImage, open a terminal in the download folder. Replace `Labalaba.AppImage` with the downloaded filename in both commands.
 
-> **Tip:** Move the AppImage to `~/Applications/` (or any folder on your `$PATH`) and create a desktop shortcut for easier access.
+```sh
+chmod +x ./Labalaba.AppImage
+./Labalaba.AppImage
+```
+
+For a `.deb` or `.rpm`, install the package with your distribution's package manager. If an AppImage fails to mount, follow the guidance for your distribution or use a native package. [AppImage FUSE documentation](https://docs.appimage.org/user-guide/troubleshooting/fuse.html)
 
 ### macOS
 
-1. Download the `.dmg` file that matches your chip (Intel or Apple Silicon).
-2. Open the `.dmg` and drag **Labalaba** into your **Applications** folder.
-3. Open Labalaba from **Applications** or Spotlight.
-
-> **Note:** On first launch, macOS may say the app "cannot be opened because the developer cannot be verified." Go to **System Settings → Privacy & Security** and click **Open Anyway**.
-
----
-
-## Build from source
-
-Building from source lets you run the latest development version or create a distribution package yourself.
-
-### Prerequisites
-
-| Tool | Minimum version |
-|---|---|
-| Rust (with Cargo) | 1.75 or later |
-| Node.js | 18 or later |
-| npm | bundled with Node.js |
-
-### Steps
-
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/rizquuula/labalaba.git
-   cd labalaba
-   ```
-
-2. Install frontend dependencies:
-   ```bash
-   make install
-   ```
-
-3. Start the app in development mode (hot-reload):
-   ```bash
-   make dev
-   ```
-
-4. To build a distributable installer/package for your current OS:
-   ```bash
-   make sidecar
-   cd gui && npm run tauri build
-   ```
-   The finished bundles are written to:
-   ```
-   target/release/bundle/
-   ```
-
----
+Open the `.dmg`, drag **Labalaba** to **Applications**, and launch it from there.
 
 ## First launch
 
-When you open Labalaba for the first time, the background engine starts **automatically inside the app** — there is nothing else to install, configure, or run separately. The main window appears ready to use.
+The desktop app starts or connects to its bundled background daemon automatically. When the footer shows **Daemon running**, use **New Task** to add a program. [Getting started](./getting-started.md)
 
-If you see **"Connecting to daemon…"** briefly at startup, that is normal; it disappears once the engine is ready (usually under a second).
+## Build from source
 
----
+For the desktop app, install stable Rust and Cargo, Node.js 22 with npm, `make`, and the system dependencies for your platform. The release workflow uses Node.js 22. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+
+```sh
+git clone https://github.com/rizquuula/Labalaba.git
+cd Labalaba
+make install
+make dev
+```
+
+`make dev` builds the companion binaries, runs the desktop app with hot reload, and uses the repository root as its data directory.
+
+To create a local desktop package without updater artifacts, run the following in a POSIX shell. Bundles appear under `target/release/bundle/` by default.
+
+```sh
+make sidecar
+npm --prefix gui run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
+
+## Build the CLI and daemon
+
+For a terminal-only build, run the following from the repository root with Rust and Cargo.
+
+```sh
+cargo build --locked --release -p labalaba-daemon --bins
+```
+
+Cargo writes `labalaba-cli` and `labalaba-daemon` to `target/release/` by default, with an `.exe` suffix on Windows. Keep the two binaries together. Desktop builds from the current source also bundle both binaries. The published v1.2.10 installers predate the CLI. [Command-line guide](./command-line.md)
 
 ## Where your data is stored
 
-Labalaba keeps its data files in the app's working directory by default (next to the binary in production):
+Open **Settings** and find **Data Location** to see the active folder. A standard installation uses the current user's data directory.
 
-| File | Contents |
-|---|---|
-| `tasks.yaml` | All your saved tasks |
-| `settings.yaml` | App settings |
-| `logs/` | Per-task log files |
+| Platform | Default data directory |
+| --- | --- |
+| Windows | `%APPDATA%\labalaba` |
+| Linux | `$XDG_DATA_HOME/labalaba`, or `~/.local/share/labalaba` by default |
+| macOS | `~/Library/Application Support/labalaba` |
 
-You can move this location by setting the `LABALABA_DATA_DIR` environment variable before launching the app. See [Configuration Files](./configuration-files.md) for details.
-
----
-
-## Next steps
-
-- [Getting Started](./getting-started.md) — Create and run your first task in three steps
-- [Configuration Files](./configuration-files.md) — Understand `tasks.yaml`, `settings.yaml`, and the data directory
-- [Troubleshooting](./troubleshooting.md) — Fixes for common installation problems
+By default this folder contains `tasks.yaml`, `settings.yaml`, and `logs/`. To use another location, set `LABALABA_DATA_DIR` before starting Labalaba or configure portable mode on Windows. [Configuration files](./configuration-files.md)

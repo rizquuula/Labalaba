@@ -1,53 +1,43 @@
-# Scheduling
+# Schedule a task
 
-You can tell Labalaba to start a task automatically on a recurring schedule using a cron expression.
+Use a cron expression to start a saved task at recurring times. Labalaba evaluates schedules in **UTC**.
 
-## Setting a schedule
+## Set or remove a schedule
 
-1. Open the task form (create a new task or edit an existing one).
-2. Switch to the **Advanced** tab.
-3. Fill in the **Cron Schedule** field with a valid expression (see format below).
-4. Save the task.
+1. Create or edit the task and open the **Advanced** tab.
+2. Enter an expression in **Cron Schedule**.
+3. Choose **Create Task** or **Save Changes**.
 
-Leave the field blank if you want to start the task manually only.
+To remove a schedule, clear **Cron Schedule** and save. You can still start the task manually. If an expression is invalid, the daemon logs a warning. An existing schedule stays active until you replace it with a valid expression or clear the field.
 
-> **Note:** All schedule times are evaluated in **UTC**. Keep this in mind if you want a task to run at a specific local time.
+## Cron format
 
-> **Important:** Scheduled runs only fire while the **daemon is running**. The daemon runs whenever the app window is open. To keep schedules firing after you close the window, enable **Launch at login** in Settings — see [Background Service (Daemon Mode)](./background-service.md).
+The five-field form starts at second zero of the selected minute.
 
-## Cron expression format
+| Position | Field | Values |
+| --- | --- | --- |
+| 1 | Minute | `0`–`59` |
+| 2 | Hour | `0`–`23` |
+| 3 | Day of month | `1`–`31` |
+| 4 | Month | `1`–`12` |
+| 5 | Day of week | `1` (Sunday) through `7` (Saturday), or names such as `MON` |
 
-Labalaba uses standard **5-field** cron format — the same format used by Unix cron and most cron tools.
+Use `*` for any value, `*/n` for intervals, `2-6` for a range or `2,4,6` for a list. When you restrict both the day of month and the day of week, both must match. You can add a leading seconds field (`0`–`59`) and, in that form, an optional trailing year.
 
-The fields, in order:
+| Expression | When it starts (UTC) |
+| --- | --- |
+| `0 */6 * * *` | Every six hours |
+| `*/30 * * * *` | Every 30 minutes |
+| `0 9 * * 2-6` | Weekdays at 09:00 |
+| `0 0 * * 1` | Sundays at midnight |
+| `0 2 * * *` | Daily at 02:00, which is 09:00 at UTC+07:00 |
+| `30 0 * * * *` | At 30 seconds past the hour |
 
-| Position | Field         | Allowed values           |
-|----------|---------------|--------------------------|
-| 1        | Minute        | 0 – 59                   |
-| 2        | Hour          | 0 – 23                   |
-| 3        | Day of month  | 1 – 31                   |
-| 4        | Month         | 1 – 12                   |
-| 5        | Day of week   | 0 – 6 (0 = Sunday)       |
+A UTC schedule remains fixed when your local time zone switches to or from daylight saving time. Check the UTC offset you want to use.
 
-Standard cron syntax applies: `*` means "every value", `*/n` means "every n units", ranges like `1-5`, and lists like `1,3,5`.
+## How scheduled runs work
 
-## Examples
-
-| Cron expression  | Meaning                              |
-|------------------|--------------------------------------|
-| `0 */6 * * *`    | Every 6 hours                        |
-| `0 0 * * *`      | Every day at midnight (UTC)          |
-| `*/30 * * * *`   | Every 30 minutes                     |
-| `0 9 * * 1-5`    | 09:00 UTC every weekday (Mon – Fri)  |
-| `0 0 * * 0`      | Every Sunday at midnight (UTC)       |
-
-> **Tip:** If you want to run something every day at a specific local time, convert your local time to UTC first. For example, 09:00 UTC+7 is `0 2 * * *` (02:00 UTC).
-
-## Related
-
-- [Creating Tasks](./creating-tasks.md)
-- [Auto-Restart on Crash](./auto-restart.md)
-- [Background Service (Daemon Mode)](./background-service.md)
-- [Dependencies](./dependencies.md)
-- [Settings](./settings.md)
-- [Back to Home](./README.md)
+- The [daemon](./background-service.md) must be running when the schedule fires. When it starts again, it waits for the next scheduled time and skips occurrences that passed while it was offline.
+- A trigger skips a task that is already **Running** or **Starting**. **Stop** ends the active run. To prevent future scheduled starts, clear the schedule and save.
+- [Startup Delay](./dependencies.md#set-a-startup-delay) applies after a schedule triggers. A job that exits with code 0 is available for its next scheduled run.
+- Labalaba does not support `@reboot`. **Launch at login** starts the daemon and loads recurring schedules.

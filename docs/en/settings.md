@@ -1,62 +1,45 @@
 # Settings
 
-Adjust how Labalaba looks and behaves from the **Settings** panel — every option in one place.
-
-## Opening Settings
-
-Click the **gear icon** in the top bar to open the Settings panel.
-
-## Theme toggle
-
-The **sun/moon button** in the top bar instantly switches between **Light** and **Dark** themes. Your choice is remembered across sessions. You can also change the theme inside Settings under **Appearance**.
+Select the gear icon in the top bar to open **Settings**. Select **Save Settings** to apply preferences or **Cancel** to discard edits. The app adjusts numeric values to the supported ranges when you save.
 
 ## Appearance
 
-| Label | Default | Values | What it does |
-|---|---|---|---|
-| **Theme** | Dark | Dark, Light | Sets the app's colour theme. Applies immediately. |
+**Theme** offers **Dark** and **Light**. Dark is the default. The sun or moon button in the top bar switches immediately and remembers your choice in the desktop app.
 
 ## Daemon
 
-These control the internal engine that runs your tasks. Most users never need to touch them.
+| Setting | Default | Behavior |
+|---|---|---|
+| **Daemon Port** | `27015` | Local port on `127.0.0.1`. Enter a value from 1024 to 65535. |
+| **Config File Path** | `./tasks.yaml` | Task file. Relative paths resolve from the data folder. |
+| **Log Buffer (lines)** | `5000` | Number of lines loaded when you open the log viewer and number of recent live lines it keeps. Enter a value from 100 to 50,000. **Load older** can show additional history. |
 
-| Label | Default | Range | What it does |
-|---|---|---|---|
-| **Daemon Port** | 27015 | 1024–65535 | The local network port the embedded engine uses internally. Change this only if port 27015 is already taken by another program. |
-| **Config File Path** | `./tasks.yaml` | Any valid path | Where your task definitions are stored on disk. Relative paths resolve against the data directory. |
-| **Log Buffer (lines)** | 5000 | 100–50000 | Maximum number of log lines held in memory per task for the live viewer. Older lines are dropped once the limit is reached. |
+After changing the port or task file path, save and select **Restart** in the daemon status bar. Close and reopen the log viewer to pick up a new buffer size. If a port conflict prevents the daemon from starting, follow the file-based recovery steps. [Troubleshooting](./troubleshooting.md#daemon-connection-or-startup-failure)
+
+## Data location
+
+**Data folder** shows the active directory. Select **Reveal** to find it or the task file in your file manager. On Windows, **Keep data next to the app** switches between your user profile and a writable folder beside the executable. The switch takes effect when you confirm it and restarts the daemon. [Portable mode](./configuration-files.md#portable-mode-on-windows)
 
 ## Logs
 
-| Label | Default | Range | What it does |
-|---|---|---|---|
-| **Log Directory** | `./logs` | Any valid path | Folder where per-task log files are written. Relative paths resolve against the data directory. |
-| **Max File Size (MB)** | 10 | 1–1024 | When a task's log file exceeds this size it is rotated (renamed) and a fresh file starts. |
-| **Max Rotated Files** | 5 | 0–100 | How many old (rotated) log files to keep per task. Set to 0 to keep none. |
+| Setting | Default | Behavior |
+|---|---|---|
+| **Log Directory** | `./logs` | Directory for per-task log files. Relative paths resolve from the data folder. |
+| **Max File Size (MB)** | `8` | Size threshold for rotation. Enter a value from 1 to 1024. |
+| **Max Rotated Files** | `3` | Retention setting for rotated logs. Enter a value from 0 to 100. |
 
-## Notifications
+The daemon applies rotation settings on subsequent writes. A new log directory applies when a writer opens. Restart a task to start writing there immediately. Look in the previous directory for earlier logs. [Task logs](./logs.md)
 
-| Label | Default | Values | What it does |
-|---|---|---|---|
-| **Desktop Notifications** | On | On / Off | Send a desktop alert when a task crashes or stops unexpectedly. |
-| **Launch at login** | Off | On / Off | Start Labalaba automatically when you log in to your computer. |
+## Notifications and login
+
+**Launch at login** is off by default. Turning it on registers the background daemon to start with your user session. It can run schedules with the desktop window closed. [Background service](./background-service.md)
+
+**Desktop Notifications** is on by default and saves a preference for crash and stop alerts. The current build saves this preference without sending those alerts. Check task status and logs for failures. [Managing tasks](./managing-tasks.md)
 
 ## Updates
 
-| Label | Default | What it does |
-|---|---|---|
-| **Auto-check for Updates** | On | Check for a new version roughly once a day and show a dialog when one is found. |
-| **Check for Updates Now** | — (button) | Immediately checks for a newer version. Shows "Update available: X.Y.Z" with a **View Release** link, or "You're on the latest version (X.Y.Z)" if you're already up to date. |
+**Auto-check for Updates** is on by default. The daemon checks shortly after startup and then every 24 hours by default. Select **Check for Updates Now** to check immediately. A newer release offers **Install Update** when the current package supports in-app installation. Otherwise the panel can offer **View Release**. [Notifications and updates](./notifications-and-updates.md)
 
-## Saving your changes
+## Remove the background service
 
-Number inputs are automatically clamped to their valid ranges — you cannot accidentally enter a value outside the allowed range. When you are done, click **Save Settings** (the button briefly shows "Saving…" to confirm). Click **Cancel** to discard all unsaved changes.
-
-> **Tip:** Close any running tasks that write logs before changing **Log Directory** — log files for active tasks will continue writing to the old location until those tasks are restarted.
-
-## Related
-
-- [Notifications & Updates](./notifications-and-updates.md)
-- [Configuration Files](./configuration-files.md)
-- [Troubleshooting](./troubleshooting.md)
-- [Back to home](./README.md)
+**Remove Background Service** in the **Danger Zone** stops the daemon and removes its login entry. Monitoring, scheduling, and automatic restarts pause until you start the daemon again. Leave **Also delete all tasks, settings, and logs** off to keep your data. Turning that option on permanently deletes the configured task file, settings, and log directory when you confirm. [Back up your configuration](./configuration-files.md#edit-or-back-up-your-configuration)

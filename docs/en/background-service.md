@@ -1,72 +1,33 @@
-# Background Service (Daemon Mode)
+# Background service
 
-Labalaba is built around a background engine called the **daemon** — a separate process that does the actual work: spawning tasks, watching for crashes, firing cron schedules, and streaming logs. The GUI window is a thin client that connects to it over a local, token-secured HTTP/WebSocket connection on `127.0.0.1`.
+The Labalaba daemon starts and monitors tasks, runs schedules and captures logs. The desktop app connects to the daemon on your computer and starts a copy if one is needed.
 
-Understanding the two modes the daemon can run in will help you decide how to configure Labalaba for your workflow.
+## Close the window or quit the app
 
----
+Closing the window hides it in the system tray. The desktop app and daemon keep running regardless of the **Launch at login** setting. Select **Show** from the tray menu to reopen the window.
 
-## Two modes
+Choose **Quit** in the tray menu to exit the desktop app. If the app started the daemon, it shuts down that daemon when it quits. A daemon started separately, such as by the operating system at login, can keep running with the desktop app closed.
 
-| Mode | How to enable | What survives closing the window |
-|---|---|---|
-| **Daemon mode** | Settings → **Launch at login** ON | Everything: cron schedules fire, auto-restart keeps watching, the daemon keeps running |
-| **Session only** *(default)* | **Launch at login** OFF | Only already-running task **processes** keep running; cron and auto-restart stop with the daemon |
+## Start the daemon at login
 
-> **Note:** In either mode, task processes you have already started are OS processes with their own PIDs. Stopping the daemon or closing the window does not kill them — they keep running. Labalaba will re-discover them on the next start by checking their PIDs.
+1. Open **Settings** using the gear icon.
+2. Under **Notifications**, turn on **Launch at login**.
+3. Choose **Save Settings**.
 
----
+The operating system starts the daemon for your account. The setting is off by default. On Windows, the startup entry runs at your next sign-in. If you enable the setting while the desktop app is already managing a daemon, the current instance may still stop when you quit the app.
 
-## How to enable daemon mode
+| Platform | Startup mechanism |
+| --- | --- |
+| Linux | `systemd` user service named `labalaba-daemon.service` |
+| macOS | `launchd` user agent at `~/Library/LaunchAgents/com.rizquuula.labalaba.daemon.plist` |
+| Windows | `Labalaba Daemon` entry in the current user's Run registry key |
 
-1. Open the **Settings** panel (gear icon in the top bar).
-2. Under **Notifications**, toggle **Launch at login** to **On**.
-3. Click **Save Settings**.
+A computer restart ends the running task processes. Login starts the daemon, which registers saved [schedules](./scheduling.md) for their next run. Tasks start when a schedule fires or when you start them manually.
 
-From that point on, the daemon starts automatically at login and keeps running after you close the window.
+## Control the daemon
 
-To turn it off, flip the same toggle back to **Off** and save. The daemon will no longer autostart; it will stop when you quit the app.
+Use **Start**, **Stop** or **Restart** in the status bar at the bottom of the desktop app. You can also use the [command line](./command-line.md#commands) to start or stop the daemon without opening the app.
 
-### What gets registered per OS
+A graceful daemon shutdown leaves task processes alone. The daemon checks the saved process IDs when it starts and resumes monitoring processes that survived. A program that needs its terminal or output pipe may exit when the old daemon closes it. While the daemon is offline, task monitoring, scheduled starts and automatic restarts pause. See [what happens to running tasks](./notifications-and-updates.md#what-happens-to-running-tasks) for recovery and live log behavior.
 
-No administrator or root access is needed — Labalaba registers a **user-level** autostart entry that only runs for your account and stops when you log out.
-
-| OS | Mechanism |
-|---|---|
-| **Linux** | A `systemd` user service (`~/.config/systemd/user/`) |
-| **macOS** | A Login Item / LaunchAgent (`~/Library/LaunchAgents/`) |
-| **Windows** | A startup registry entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
-
----
-
-## System tray
-
-Labalaba lives in your system tray. Closing the main window **does not quit the app** — it hides the window while the tray icon remains. This lets the daemon keep running without a window taking up space.
-
-- **Reopen the window:** click the tray icon.
-- **Quit fully:** right-click the tray icon and choose **Quit** (or use **Quit** from the tray menu). This stops the daemon and exits the app.
-- **Single instance:** launching Labalaba again when it is already running (even with the window hidden) focuses the existing window rather than starting a second copy.
-
----
-
-## What survives what
-
-| Event | Already-running task processes | Cron schedules & auto-restart |
-|---|---|---|
-| Close window (daemon mode ON) | Running | Running |
-| Close window (daemon mode OFF) | Running | Stopped |
-| Quit from tray | Running | Stopped |
-| Computer restart (daemon mode ON) | Stopped | Resume at next login |
-| Computer restart (daemon mode OFF) | Stopped | Stopped |
-
-> **Note:** Task processes are not automatically started on reboot regardless of mode. To start a task on login, combine daemon mode with a cron schedule of `@reboot` — or use your OS's own startup mechanism.
-
----
-
-## Related
-
-- [Scheduling (Cron)](./scheduling.md)
-- [Auto-Restart on Crash](./auto-restart.md)
-- [Settings](./settings.md)
-- [Configuration Files](./configuration-files.md)
-- [Back to Home](./README.md)
+To stop the daemon and remove its login entry, open **Settings**, find **Danger Zone** and choose **Remove Background Service**. Leave the data deletion checkbox off to keep your tasks, settings and logs.

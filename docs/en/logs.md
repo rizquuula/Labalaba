@@ -1,100 +1,42 @@
-# Logs
+# Task logs
 
-Labalaba captures the output of every task and lets you view it live in a built-in log viewer, as well as on disk for later inspection.
+Labalaba streams task output to the desktop app and writes it to per-task files. Use the log viewer to watch a running command or read the output from a previous run.
 
-## Opening the log viewer
+## Read task output
 
-Click **View Logs** on any task card to open the log viewer. It appears as an expandable, resizable panel (roughly 180–380 px tall) that slides in below the task list.
+Select **View logs** on the task card. The viewer loads recent lines from disk and displays new output as it arrives.
 
-### Viewer header
+- Turn off **Auto-scroll** to keep your place while new lines arrive.
+- Select **Load older lines** at the top of the viewer to read another page of retained output.
+- Use **Clear** to empty the viewer. The files stay on disk. Reopen the viewer to load the recent history again.
 
-The header of the log viewer contains:
+The viewer shows timestamps in UTC. Labalaba combines standard output and standard error into a single stream and labels the newly captured output `stdout`.
 
-| Control | Description |
-|---------|-------------|
-| Task name | Identifies which task you are viewing. |
-| **Auto-scroll** checkbox | On by default. Keeps the view scrolled to the latest output. Turn it off to scroll back freely. |
-| **Clear** icon | Clears the on-screen display. Does **not** delete the log file on disk. |
-| **Close** (×) | Closes the log panel. |
+In a terminal, use `labalaba-cli logs "Daily report" -n 100` to read the latest 100 lines or `labalaba-cli logs "Daily report" --follow` to watch new output. Replace `Daily report` with the task's exact name or ID. [Command-line guide](./command-line.md#commands)
 
-### What you see when it opens
+## Find files and set retention
 
-When you first open the log viewer, it loads the most recent ~500 lines from the log file on disk and shows "Loading historical logs…" while it does so. After that, new output streams in live.
+By default, the current file is `<data directory>/logs/<task-id>.log`. Use **Settings → Data Location → Reveal** to find the data directory and `labalaba-cli list` to look up the task ID. A relative **Log Directory** path resolves from the data directory. [Configuration files](./configuration-files.md)
 
-If there is no output yet, the viewer shows "Waiting for output…".
+An entry includes the timestamp, stream label and text.
 
-### Line format
-
-Each line in the viewer includes:
-
-- A timestamp in **HH:MM:SS** format.
-- For stderr output: a red **[ERR]** prefix and red text.
-- For stdout output: normal text color.
-
-The viewer uses a monospace font. Long lines wrap rather than overflow.
-
-> **Note:** The viewer keeps up to ~5,000 recent lines in memory. Older lines are dropped as new ones arrive. The full history is always available in the log file on disk.
-
-### Limitations
-
-- **Elevated tasks** (tasks with **Run as Admin** enabled on Windows) run in a separate session. Labalaba cannot capture their output, so the log viewer will be empty or show very limited content for those tasks.
-- **Processes recovered after an app restart** may also produce no live log output in the viewer, though their previous output is still on disk.
-
-## Log files on disk
-
-Labalaba writes every task's output to a log file:
-
-```
-<data dir>/logs/<task-id>.log
+```text
+[2026-06-13T09:00:00+00:00] [stdout] Report generation started
 ```
 
-The data directory defaults to your platform's per-user data directory (`%APPDATA%\labalaba` on Windows, `~/.local/share/labalaba` on Linux, `~/Library/Application Support/labalaba` on macOS) — not the app's working directory. It can be overridden with the `LABALABA_DATA_DIR` environment variable, or by turning on portable mode (Windows only) in **Settings → Data Location**, which keeps it at `<folder holding the executable>/data` instead. See [Configuration Files](./configuration-files.md) for the full resolution order.
+Labalaba rotates the file at the configured size threshold. The most recent older file ends in `.log.1`, with higher numbers for older output. Rotation removes old output as new files accumulate. Copy files you need to keep before they rotate out or you delete the task.
 
-### On-disk line format
+| Setting | Fresh-install default | Controls |
+| --- | --- | --- |
+| **Log Directory** | `./logs` | Where the daemon opens new per-task logs |
+| **Max File Size (MB)** | 8 MB | When a per-task file rotates |
+| **Max Rotated Files** | 3 | Number of rotated files the viewer reads and the limit used by rotation |
+| **Log Buffer (lines)** | 5,000 | Initial history page size and the live tail kept in the viewer |
 
-```
-[timestamp] [stream] line
-```
+Existing installations may use different values. Changing **Log Directory** applies to newly opened log files. Restart an active task when you are ready for its new output to go to the new directory.
 
-For example:
+## Missing live output
 
-```
-[2026-06-13T09:00:00Z] [stdout] Server listening on port 8080
-[2026-06-13T09:00:01Z] [stderr] Warning: config file not found, using defaults
-```
-
-### Log rotation
-
-When a log file grows past the **Max File Size (MB)** limit, Labalaba rotates it:
-
-| File name          | Contents                              |
-|--------------------|---------------------------------------|
-| `<task-id>.log`    | Current (most recent) output          |
-| `<task-id>.log.1`  | Previous log (first rotation)         |
-| `<task-id>.log.2`  | Older log (second rotation)           |
-| …                  | …                                     |
-| `<task-id>.log.5`  | Oldest kept log (at default settings) |
-
-Once the maximum number of rotated files (**Max Rotated Files**, default 5) is reached, the oldest file is removed when the next rotation occurs.
-
-### Related settings
-
-The following settings on the **Settings** page control log behavior:
-
-| Setting | Default | Description |
-|---------|---------|-------------|
-| Log Directory | `<data dir>/logs` | Where log files are stored. |
-| Max File Size (MB) | 10 MB | File size that triggers rotation. |
-| Max Rotated Files | 5 | How many rotated files to keep. |
-| Log Buffer (lines) | — | Number of lines buffered in memory. |
-
-> **Tip:** If disk space is a concern, lower **Max File Size (MB)** and **Max Rotated Files** in Settings.
-
-## Related
-
-- [Admin Elevation](./admin-elevation.md)
-- [Managing Tasks](./managing-tasks.md)
-- [Settings](./settings.md)
-- [Configuration Files](./configuration-files.md)
-- [Troubleshooting](./troubleshooting.md)
-- [Back to Home](./README.md)
+- **After a daemon restart or update.** Logs already written to disk remain available. If the task survived, the new daemon can recover its PID but cannot reconnect to the original output stream. Restart the task when convenient to capture live output again. See [what happens to running tasks](./notifications-and-updates.md#what-happens-to-running-tasks).
+- **Windows administrator tasks.** Labalaba cannot capture the elevated program's output. Enable file logging in the program itself and open that file directly. See [Run a task as administrator](./admin-elevation.md).
+- **Output arrives in batches.** Some programs buffer their own output. Configure the program to flush each line or use its unbuffered output option.

@@ -1,158 +1,132 @@
-# Configuration Files
+# Configuration files
 
-Labalaba stores everything it needs — your tasks, your settings, and your log files — in a single folder called the **data directory**.
+The daemon stores task definitions and settings as YAML. Find their active location under **Settings**, in **Data Location**. The desktop app and command-line client use the same files when they run as the same user with the same data directory. [Command line](./command-line.md)
 
----
+## Data directory
 
-## The data directory
+Labalaba selects the first applicable location.
 
-Labalaba resolves the data directory in this order, stopping at the first match:
+1. The path in a non-empty `LABALABA_DATA_DIR` environment variable.
+2. The `data` folder beside the Windows executable when portable mode is enabled.
+3. The platform's per-user data directory.
+4. The current working directory if the platform data directory is unavailable.
 
-1. **`LABALABA_DATA_DIR` environment variable** — if set and non-empty, used as-is.
-2. **Portable mode** — if turned on, `<folder holding the executable>/data`. See [Portable mode](#portable-mode) below. Windows only.
-3. **The platform per-user data directory** + `labalaba` — this is the default on a normal install:
-   - Windows: `%APPDATA%\labalaba`
-   - Linux: `~/.local/share/labalaba`
-   - macOS: `~/Library/Application Support/labalaba`
-4. `.` (the current working directory) — only if the platform data directory can't be determined; not expected on a normal installation.
+| Platform | Usual per-user data directory |
+|---|---|
+| Windows | `%APPDATA%\labalaba` |
+| Linux | `$XDG_DATA_HOME/labalaba` when set, otherwise `~/.local/share/labalaba` |
+| macOS | `~/Library/Application Support/labalaba` |
 
-It is **not** the app's working directory and **not** the install directory. Everything lives there:
+| Default entry | Contents |
+|---|---|
+| `settings.yaml` | App and daemon preferences. |
+| `tasks.yaml` | Task definitions, schedules, and saved process IDs. |
+| `logs/` | Current and rotated task logs. |
+| `daemon.token` | Local authentication credential. Keep it private. |
+| `daemon.port` | Port of the active daemon, recorded during startup. |
 
-| Item | Default path | What it contains |
-|---|---|---|
-| `tasks.yaml` | `<data dir>/tasks.yaml` | All your task definitions |
-| `settings.yaml` | `<data dir>/settings.yaml` | All app settings |
-| `logs/` | `<data dir>/logs/` | Per-task log files |
+### Use a custom data directory
 
-### Changing the data directory
+Set `LABALABA_DATA_DIR` to an absolute path in the terminal before you launch Labalaba. Use the same value for the desktop app, daemon, and CLI if they should share data. A daemon that is already running keeps its current data directory.
 
-Set the `LABALABA_DATA_DIR` environment variable before launching Labalaba to point the app at a different folder:
+On Linux or macOS, set it in your shell.
 
+```sh
+export LABALABA_DATA_DIR="$HOME/LabalabaData"
 ```
-LABALABA_DATA_DIR=/home/you/labalaba-data
+
+On Windows, set it in PowerShell.
+
+```powershell
+$env:LABALABA_DATA_DIR = Join-Path $env:LOCALAPPDATA 'LabalabaData'
 ```
 
-Any relative paths in `settings.yaml` (like `./tasks.yaml` or `./logs`) resolve against this directory, not against the current working directory.
+### Portable mode on Windows
 
-> **Tip:** This is useful if you want to keep your data on a shared drive or a specific user folder.
+Open **Settings**, go to **Data Location**, and turn on **Keep data next to the app**. Labalaba needs write access to the installation directory. The option is unavailable when a development override such as `LABALABA_DATA_DIR` is set.
 
-### Portable mode
+The switch stops the daemon, copies settings and data at relative task and log paths, updates the `labalaba.portable` marker beside the executable, and restarts the daemon. The destination keeps any files already there, so it may open a different task list. The source copy stays available. Turning portable mode off switches back to the per-user directory. Files specified by absolute paths stay where they are.
 
-Portable mode keeps all of Labalaba's data next to the app instead of in your per-user profile, so the app and its data stay in one folder — easier to back up, and it keeps everything on one drive. It's **opt-in** and **Windows only**: the default install folder (`C:\Program Files\Labalaba`) isn't writable without elevation while the daemon runs unelevated, so nothing switches to it automatically. It isn't offered on macOS (writing inside `Labalaba.app` breaks the code signature and gets wiped on the next update) or Linux (an AppImage mounts read-only at a fresh path on every launch, and a `.deb` install owns `/usr/bin` as root).
+## Task file
 
-Turn it on from **Settings → Data Location**, which also shows the currently resolved data directory and has a **Reveal** button that opens it in your file manager. Flipping the toggle:
-
-1. Stops the daemon.
-2. Copies `tasks.yaml`, `settings.yaml`, and `logs/` to `<folder holding the executable>/data`. This is a **copy**, never a move, and it never overwrites a file already at the destination — if `tasks.yaml` already exists there, that file is what loads afterwards, not the one you're switching from. The confirmation dialog tells you this before you proceed.
-3. Writes (or, when switching back, removes) a `labalaba.portable` marker file next to the executable — its presence is what activates the mode.
-4. Restarts the daemon against the new location.
-
-Running tasks survive the switch, and the original data is left in place as a backup — nothing is deleted when you enable or disable portable mode.
-
-> **Note:** Absolute `config_path` / `log_dir` values in `settings.yaml` are never touched by a portable-mode switch — see the [settings.yaml](#settingsyaml) section below.
-
----
-
-## tasks.yaml
-
-This file stores every task you have created. It is read when Labalaba starts and updated whenever you create, edit, or delete a task in the UI.
-
-### Example
+`tasks.yaml` is a mapping with a top-level `tasks` list. This example runs a short command daily at 09:00 UTC on Linux or macOS. Use a program and working directory that exist on your machine.
 
 ```yaml
 tasks:
   - id: "550e8400-e29b-41d4-a716-446655440000"
-    description: "My API Server"
-    executable: "C:\\Apps\\server.exe"
-    arguments: ["--port", "8080"]
-    working_directory: "C:\\Apps"
+    description: "Daily greeting"
+    executable: "/bin/echo"
+    arguments: ["Hello from Labalaba"]
+    working_directory: "/tmp"
     environment:
-      NODE_ENV: "production"
+      LANG: "C"
     run_as_admin: false
-    auto_restart: true
-    schedule: null
+    auto_restart: false
+    schedule:
+      cron: "0 9 * * *"
     startup_delay_ms: 0
     depends_on: []
     runner_prefix: null
     pids: []
 ```
 
-### Field reference
+| Field | Format and behavior |
+|---|---|
+| `id` | Unique UUID. Keep existing IDs when editing or restoring tasks. |
+| `description` | Name shown in the desktop app and CLI. |
+| `executable` | Program or script path. An absolute path avoids differences between terminal and daemon environments. Single-quote literal Windows paths in YAML, such as `'C:\Tools\example.exe'`. |
+| `arguments` | List of strings, one entry per argument. Use `[]` for no arguments. |
+| `working_directory` | Directory the process starts in. A blank setting uses the daemon's launch context. Use an explicit path when the program needs relative files. |
+| `environment` | Mapping of names to string values. Quote numbers and booleans to keep them as strings. |
+| `run_as_admin` | Requests UAC elevation when `true` on Windows. See [Admin elevation](./admin-elevation.md). |
+| `auto_restart` | Whether to retry after an unexpected exit. See [Auto-restart](./auto-restart.md). |
+| `schedule` | Mapping with a `cron` string, or `null` for no schedule. See [Scheduling](./scheduling.md). |
+| `startup_delay_ms` | Milliseconds to wait after requesting a start. The default is `0`. |
+| `depends_on` | List of task UUIDs. The current daemon preserves this field as metadata. See [Dependencies](./dependencies.md). |
+| `runner_prefix` | Interpreter or runner command, such as `"uv run"`, or `null` to invoke the configured executable directly. |
+| `pids` | Process IDs managed by the daemon. Use `[]` for new tasks and when copying tasks to another computer. |
 
-| Field | What it stores | Notes |
-|---|---|---|
-| `id` | Unique identifier for the task | Auto-generated — do not change this value |
-| `description` | The display name shown in the UI | |
-| `executable` | Full path to the program or script | |
-| `arguments` | List of command-line arguments | |
-| `working_directory` | Folder the task runs in | Omit to use the app's working directory |
-| `environment` | Key/value map of environment variables | |
-| `run_as_admin` | `true` to elevate (Windows UAC) | `false` on macOS/Linux (no effect) |
-| `auto_restart` | `true` to restart on unexpected exit | |
-| `schedule` | Cron string (6-field) or `null` | See [Scheduling](./scheduling.md) |
-| `startup_delay_ms` | Milliseconds to wait before starting | Useful with `depends_on` |
-| `depends_on` | List of task `id` values that must start first | See [Dependencies](./dependencies.md) |
-| `runner_prefix` | Interpreter prefix, e.g. `"uv run"` | `null` to run directly |
-| `pids` | Process IDs of the running task | Managed automatically — leave as `[]` |
+An empty task file can be written as `tasks: []`.
 
-> **Note:** The `depends_on` field can only be set by hand-editing `tasks.yaml` — there is no UI for it yet. See [Dependencies & Startup Delay](./dependencies.md) for details.
+## Settings file
 
----
-
-## settings.yaml
-
-This file stores all your app preferences. It is updated whenever you click **Save Settings** in the UI.
-
-### Example (showing defaults)
+`settings.yaml` is a mapping. These are the defaults the daemon uses for a fresh data directory. The root `settings.yaml` in a source checkout can contain different values.
 
 ```yaml
-theme: "dark"
+theme: dark
 daemon_port: 27015
 log_buffer_lines: 5000
-config_path: "./tasks.yaml"
+config_path: ./tasks.yaml
 notifications_enabled: true
 auto_check_updates: true
 update_check_interval_hours: 24
 launch_on_startup: false
-log_dir: "./logs"
-log_max_file_size_mb: 10
-log_max_rotated_files: 5
+log_dir: ./logs
+log_max_file_size_mb: 8
+log_max_rotated_files: 3
 ```
 
-### Field reference
+| Key | Behavior |
+|---|---|
+| `theme` | Stores the theme selected and saved in Settings, `dark` or `light`. The top bar theme toggle persists separately in the desktop app. |
+| `daemon_port` | Local daemon port. Restart the daemon to apply a change. |
+| `log_buffer_lines` | Page size and recent live line buffer for the desktop log viewer. |
+| `config_path` | Task file path. Restart the daemon to switch task files. |
+| `notifications_enabled` | Saved preference for desktop alerts. |
+| `auto_check_updates` | Enables periodic checks for newer releases. |
+| `update_check_interval_hours` | Time between automatic checks. The daemon uses a minimum of one hour. |
+| `launch_on_startup` | Saved login preference. Use **Launch at login** in Settings to update the actual OS registration. |
+| `log_dir` | Directory used by new log writers. |
+| `log_max_file_size_mb` | Rotation size threshold. |
+| `log_max_rotated_files` | Rotated log retention setting. |
 
-| Field | Default | What it controls |
-|---|---|---|
-| `theme` | `"dark"` | `"dark"` or `"light"` |
-| `daemon_port` | `27015` | Internal engine port (1024–65535) |
-| `log_buffer_lines` | `5000` | Max log lines in memory per task (100–50000) |
-| `config_path` | `"./tasks.yaml"` | Path to the task definitions file. Relative paths resolve against the data directory, not the working directory; absolute paths are used as-is |
-| `notifications_enabled` | `true` | Desktop crash/stop alerts on or off |
-| `auto_check_updates` | `true` | Check for updates once a day |
-| `update_check_interval_hours` | `24` | Hours between automatic update checks |
-| `launch_on_startup` | `false` | Start Labalaba when you log in |
-| `log_dir` | `"./logs"` | Folder for per-task log files. Relative paths resolve against the data directory, not the working directory; absolute paths are used as-is |
-| `log_max_file_size_mb` | `10` | Rotate a log file after it reaches this size (MB) |
-| `log_max_rotated_files` | `5` | Old log files to keep per task (0 = none) |
+Relative `config_path` and `log_dir` values resolve from the data directory. Absolute paths point directly to the file or directory you specify. [Settings controls and ranges](./settings.md)
 
-> **Note:** `config_path` and `log_dir` stay put when you switch portable mode on or off — if you've pointed either at an absolute path, that's a deliberate pin and portable mode won't relocate it. Only relative paths (which live inside the data directory by definition) move with the switch.
+## Edit or back up your configuration
 
----
+1. Quit the desktop app from the tray and check that the daemon is stopped. If it is still running, use `labalaba-cli daemon stop` from the same user account and data directory.
+2. Back up `settings.yaml` and the task file named by `config_path`. Copy the configured log directory if you want to keep history. Treat the copies as private if task arguments, environment variables, or logs contain sensitive data.
+3. Make your edits while the daemon is stopped. Use spaces for YAML indentation and keep each argument or environment value a string.
+4. Reopen Labalaba or run `labalaba-cli daemon start`. Check the task list and settings before making further changes.
 
-## Hand-editing the files
-
-Both files are plain YAML and can be opened in any text editor. This is the only way to set some advanced options (such as `depends_on` in `tasks.yaml`).
-
-> **Warning:** Always close Labalaba before editing `tasks.yaml` or `settings.yaml`. If the app is running it may overwrite your changes when it next saves.
-
-> **Tip:** Before making significant edits, copy both files to a safe location as a backup. To move your entire setup to another computer, copy `tasks.yaml` and `settings.yaml` to the same relative location on the new machine.
-
----
-
-## Related
-
-- [Settings](./settings.md)
-- [Dependencies & Startup Delay](./dependencies.md)
-- [Scheduling (Cron)](./scheduling.md)
-- [Troubleshooting](./troubleshooting.md)
-- [Back to home](./README.md)
+To move to another computer, copy the saved files to its active data directory, update executable and working directory paths, and clear the saved `pids` in the destination copy. Keep the original configuration until you verify the new setup. Start the destination daemon to generate its own connection files. [Recover an unreadable task file](./troubleshooting.md#tasks-are-missing-after-a-configuration-change)

@@ -1,52 +1,18 @@
-# Admin Elevation
+# Run a task as administrator
 
-Some programs need elevated privileges to run — for example, to bind to a low-numbered port, access protected system resources, or modify system configuration. Labalaba provides the **Run as Admin** toggle to handle this on Windows.
+Use **Run as Admin** on Windows when a trusted program needs to modify protected files or manage Windows services without elevating the rest of Labalaba.
 
-## How to enable it
+## Enable elevation
 
-1. Open the task form (create a new task or edit an existing one).
-2. Switch to the **Advanced** tab.
-3. Enable the **Run as Admin** toggle.
-4. Save the task.
+1. Create or edit the task and open the **Advanced** tab.
+2. Turn on **Run as Admin**.
+3. Choose **Create Task** or **Save Changes**.
+4. Start the task and approve the Windows User Account Control (UAC) prompt. If the task is already running, restart it to use the new setting.
 
-An **ADMIN** tag will appear on the task card when this option is on.
+The task card displays an **Admin** tag. Each new launch can require approval, including a [scheduled run](./scheduling.md) or an [automatic restart](./auto-restart.md). Use an interactive Windows session where you can respond to the prompt.
 
-## Behavior by platform
+## Check an elevated task
 
-### Windows
+On Windows, the displayed PID belongs to the PowerShell process that launches and waits for the elevated program. Labalaba cannot capture the elevated program's standard output or standard error. Configure the program to write to its own log file if you need to inspect its output. See [Logs](./logs.md).
 
-When **Run as Admin** is on, Labalaba launches the program through a UAC (User Account Control) prompt. Windows will ask you to confirm the elevation before the process starts.
-
-> **Warning:** Because the elevated process runs in a separate Windows session, Labalaba **cannot capture its stdout or stderr**. This means the live log viewer will be empty or show very limited output for elevated tasks. If you need to see output from an elevated program, redirect its output to a file within the program itself.
-
-### macOS and Linux
-
-The **Run as Admin** toggle has **no effect** on macOS or Linux. If your task needs elevated privileges on these platforms, use `sudo` inside your command or runner directly.
-
-For example, instead of relying on the toggle, set your executable or command to include `sudo`:
-
-```
-sudo /path/to/your/program --your-flags
-```
-
-> **Note:** Using `sudo` in a command may still prompt for a password in the terminal where Labalaba was launched, depending on your system's `sudo` configuration.
-
-## When to use admin elevation
-
-Use **Run as Admin** when your program genuinely requires it — for example:
-
-- Binding to a port below 1024 on Windows.
-- Installing or managing Windows services.
-- Accessing protected system directories.
-
-## Security caution
-
-Running programs with elevated privileges carries risk. A bug or malicious payload in an elevated process can affect your entire system. Only enable **Run as Admin** for programs you trust and that truly require it. Prefer running tasks without elevation whenever possible.
-
-## Related
-
-- [Creating Tasks](./creating-tasks.md)
-- [Logs](./logs.md)
-- [Troubleshooting](./troubleshooting.md)
-- [FAQ](./faq.md)
-- [Back to Home](./README.md)
+On Linux and macOS, **Run as Admin** has no effect. Tasks run under the daemon's account unless the command itself uses an operating-system elevation mechanism. Labalaba does not provide an interactive terminal for entering passwords.

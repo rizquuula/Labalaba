@@ -2,9 +2,11 @@
 
 `labalaba-cli` uses the same local daemon, tasks, schedules and logs as the desktop app. You can run it while the GUI is open or start the daemon from the terminal alone.
 
+Release v1.2.10 predates the CLI. If you cannot find the executable, [build the CLI and daemon](./installation.md#build-the-cli-and-daemon) or use a newer release that includes both.
+
 ## Start in PowerShell
 
-Open PowerShell in the folder containing `labalaba-cli.exe` and `labalaba-daemon.exe`. If you downloaded the command-line archive, extract both files into the same folder first.
+Open PowerShell in the folder containing `labalaba-cli.exe` and `labalaba-daemon.exe`. If you built from source, open `target/release/`.
 
 ```powershell
 .\labalaba-cli.exe daemon start
@@ -110,6 +112,19 @@ labalaba-cli edit "Weekly report" --cron none --unset-env MODE
 - Repeat `--env KEY=VALUE` or `--unset-env KEY` as needed. Shell history and process listings can expose command-line arguments. Keep secrets out of commands.
 - Enable crash recovery with `--auto-restart` or turn it off with `--auto-restart=false`. Set `--admin` on Windows to request elevation or `--admin=false` to disable it. Elevated tasks need an interactive UAC prompt and do not provide live output.
 - Use `--runner "uv run"` for a runner prefix, or `--runner none` to remove it. Use `--cron` for a UTC schedule. Editing preserves unspecified fields, including task dependencies. Restart an already running task to apply command changes.
+
+## Manage a remote host over SSH
+
+Connect to the host using the account that owns the tasks. Run the CLI on that computer so it can use the same data directory and local token. Leave the HTTP listener on loopback.
+
+For example, to inspect a Linux host where the CLI is on the SSH user’s PATH, replace `my-server` with your SSH alias.
+
+```sh
+ssh my-server labalaba-cli daemon status
+ssh my-server labalaba-cli list --json
+```
+
+On a Windows host, start an interactive SSH session and use PowerShell from the installation folder. Check `daemon status` before starting a new daemon. An SSH session can have a different environment and desktop session from the signed-in user. Start desktop programs and tasks that need a UAC prompt from the interactive desktop.
 
 ## Use in scripts
 

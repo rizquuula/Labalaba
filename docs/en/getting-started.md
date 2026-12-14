@@ -1,67 +1,27 @@
-# Getting Started
+# Getting started
 
-Run your first program with Labalaba in under two minutes.
+A task is a saved command that Labalaba can start, stop, and monitor. Create a task for a local Python HTTP server to try the desktop workflow. You need Python 3 and an empty folder for the test.
 
----
+## Create a task
 
-## What is a task?
+1. Open Labalaba and select **New Task**. You can also use **Add your first task** in the v1.2.10 empty state.
+2. On the **Basic** tab, enter the values below. The v1.2.10 form calls the first two fields **Description** and **Executable / Script Path**.
 
-A **task** is a program you want Labalaba to manage — a server, a script, a background worker, or anything else you can run on your computer. You define it once (name, path, optional arguments), and Labalaba remembers it so you can start, stop, watch, and restart it at any time.
+   | Field | Value |
+   | --- | --- |
+   | **Task name** | `Local Python server` |
+   | **Executable or script path** | The full path to your Python 3 executable, or `python3` on Linux and macOS or `python` on Windows if available to the app on `PATH` |
+   | **Arguments** | `-m http.server 8000 --bind 127.0.0.1` |
 
----
+3. On the **Advanced** tab, set **Working Directory** to your test folder. This is the folder Python will serve.
+4. Select **Create Task**. The saved task appears in the list with a `stopped` badge.
 
-## Your first task in three steps
+## Start the task and view its output
 
-This example runs a simple Python HTTP server, but the steps are the same for any program.
-
-### Step 1 — Open the task form
-
-Click the **New Task** button in the main window (or the **Add your first task** button if your list is empty). The **New Task** form opens.
-
-### Step 2 — Fill in the basics
-
-| Field | What to enter (example) |
-|---|---|
-| **Description** | `My Python Server` |
-| **Executable / Script Path** | `server.py` (or click **Browse** to pick the file) |
-| **Python Runner** | `python` (this field appears automatically for `.py` files) |
-| **Arguments** | `--port 8080` |
-
-> **Tip:** Click **Browse** to use a file picker instead of typing the path by hand. Labalaba auto-detects the right runner for scripts.
-
-Click **Create Task**. The form closes and your new task appears in the list with a **stopped** badge.
-
-### Step 3 — Start it
-
-On the task card, click **Start**. The badge turns green (**running**) and Labalaba begins tracking its PID, CPU, and memory usage.
-
----
-
-## Watch the logs
-
-Click **View Logs** on the task card to open the live log viewer. Everything the program writes to stdout or stderr appears here in real time.
-
-Press **Escape** to close the log viewer.
-
----
+1. Select **Start** on the task card. When the server starts, the badge shows `running` and the card displays its process ID.
+2. Select **View logs**, the terminal icon on the card. The output panel shows recent lines and streams new ones.
+3. Open <http://127.0.0.1:8000/> in your browser. The directory listing loads and the request appears in the log panel. If the logs show that port `8000` is already in use, edit the task to use a different port and open the corresponding URL.
 
 ## Stop the task
 
-Click **Stop** on the task card. A confirmation dialog appears — click **Stop** again to confirm. The badge returns to **stopped** (gray).
-
-> **Note:** Stopping a task that exits cleanly (exit code 0) is a normal intentional stop — Labalaba does not treat it as a crash.
-
----
-
-## You're all set
-
-Your task is saved and will always appear in the list. You can start it again anytime with a single click.
-
----
-
-## Next steps
-
-- [Creating Tasks](./creating-tasks.md) — Every field in the task form explained in full
-- [Managing Tasks](./managing-tasks.md) — Search, filter, edit, delete, and understand status badges
-- [Viewing Logs](./logs.md) — More about the live log viewer and log files on disk
-- [Auto-restart](./auto-restart.md) — Keep a task running automatically if it crashes
+On the task card, select **Stop** and confirm. The badge returns to `stopped`. Use **Start** again whenever you want to run the same saved command. [Managing tasks](./managing-tasks.md)

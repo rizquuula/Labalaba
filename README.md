@@ -1,269 +1,118 @@
 <div align="center">
 
-<img src="assets/labalaba-logo.jpg" alt="Labalaba Logo" width="96" height="96" />
+<img src="assets/labalaba-logo.jpg" alt="" width="76" height="76">
 
 # Labalaba
 
-**A modern, cross-platform process manager with a glassmorphism UI**
+**Manage processes from your desktop or terminal on Windows, Linux and macOS.**
 
-[![Release](https://img.shields.io/github/v/release/rizquuula/labalaba?style=flat-square&color=blue)](https://github.com/rizquuula/labalaba/releases)
-[![License](https://img.shields.io/github/license/rizquuula/labalaba?style=flat-square)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/rizquuula/labalaba?style=flat-square&color=yellow)](https://github.com/rizquuula/labalaba/stargazers)
-[![Issues](https://img.shields.io/github/issues/rizquuula/labalaba?style=flat-square)](https://github.com/rizquuula/labalaba/issues)
-[![Made with Rust](https://img.shields.io/badge/made%20with-Rust-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
-[![Tauri](https://img.shields.io/badge/powered%20by-Tauri-24C8DB?style=flat-square&logo=tauri)](https://tauri.app/)
+[![Latest release](https://img.shields.io/github/v/release/rizquuula/Labalaba?style=flat-square&color=4055cc)](https://github.com/rizquuula/Labalaba/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-168264?style=flat-square)](LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-35415a?style=flat-square)](https://rizquuula.github.io/Labalaba/)
 
-<br/>
-
-> Spawn, monitor, and manage your apps — all from one beautiful desktop GUI.
-> Labalaba keeps your tasks running in the background while you stay in control.
-
-<br/>
-
-[**Download**](https://github.com/rizquuula/labalaba/releases) · [Report Bug](https://github.com/rizquuula/labalaba/issues) · [Request Feature](https://github.com/rizquuula/labalaba/issues)
-
-<br/>
-
-<!-- Replace with actual screenshot once available -->
-<!-- <img src="docs/assets/screenshot-dark.png" alt="Labalaba Screenshot" width="780" /> -->
+[**Download**](https://github.com/rizquuula/Labalaba/releases/latest) · [**Documentation**](https://rizquuula.github.io/Labalaba/) · [CLI reference](docs/en/command-line.md) · [Report an issue](https://github.com/rizquuula/Labalaba/issues)
 
 </div>
 
----
+Save a server, worker or script as a **task**. Launch it from the desktop, check its CPU and memory from an SSH session, or follow its output in a terminal. The GUI and CLI share one local daemon, so both see the same tasks and logs.
 
-## ✨ Features
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-dark.png">
+    <img src="assets/dashboard-light.png" alt="Labalaba dashboard showing three running example services, their PIDs, CPU and memory usage, and a stopped daily report" width="900">
+  </picture>
+</p>
 
-| Feature | Description |
-|---|---|
-| **Command line** | [Manage tasks and logs from a terminal](docs/en/command-line.md) with or without the GUI |
-| 🚀 **Process Spawner** | Launch any `.exe`, script, or binary with custom args and environment |
-| 📋 **Task Persistence** | Tasks saved to `tasks.yaml` — survive restarts, start manually |
-| 📡 **Real-time Logs** | Live terminal-style log viewer with stdout/stderr per task |
-| 🔄 **Start / Stop / Restart** | Full lifecycle control with one click |
-| 🛡️ **Admin Elevation** | Run tasks as Administrator via UAC (Windows) |
-| 🔁 **Auto-restart** | Automatically restart crashed processes (survives window close in daemon mode) |
-| ⏰ **Cron Scheduling** | Schedule tasks with standard 5-field cron expressions (survives window close in daemon mode) |
-| 🔗 **Task Dependencies** | Start tasks in order with configurable delays |
-| 🌓 **Light / Dark Theme** | Glassmorphism UI with smooth theme toggle |
-| 🔔 **Notifications** | Desktop alerts on crash or unexpected stop |
-| 🖥️ **System Tray** | Closing the window hides to the tray; use tray Quit to exit fully |
-| 📊 **Stats Bar** | Live counts of running / stopped / crashed tasks |
+## Install
 
----
+Choose a package from the [latest release](https://github.com/rizquuula/Labalaba/releases/latest). For upgrades, stick with the installer type you already use.
 
-## 🏗️ Architecture
+| Platform | Architecture | Package |
+| --- | --- | --- |
+| Windows | x64 or x86 | NSIS `-setup.exe` or `.msi` |
+| Linux | x64 or ARM64 | `.AppImage`, `.deb` or `.rpm` |
+| macOS | Apple silicon | `.dmg` |
 
-Labalaba is split into two processes: a **GUI** (Tauri/SvelteKit) and a **daemon** (`labalaba-daemon`) that does the actual process management. The GUI is a thin client — it talks to the daemon over a local, token-authenticated HTTP + WebSocket connection on `127.0.0.1`. The daemon binary is bundled as a sidecar and launched automatically by the GUI.
+The CLI is bundled in current source builds. **Release v1.2.10 predates the CLI.** If your installation lacks `labalaba-cli`, [build the two command-line tools](#build-from-source) or install a newer release that includes them.
 
-```
-┌─────────────────────────────┐        ┌─────────────────────────────────┐
-│     Labalaba GUI (Tauri)    │        │    labalaba-daemon (sidecar)     │
-│                             │        │                                  │
-│  ┌─────────────────────┐   │        │  AppState · Use Cases            │
-│  │  SvelteKit UI       │   │  HTTP  │  YAML persistence                │
-│  │  (WebView)          │◄──┼────────┤  Log streaming (WebSocket)       │
-│  └─────────────────────┘   │   WS   │  Cron scheduler                  │
-│                             │        │  Auto-restart loop               │
-└─────────────────────────────┘        └──────────────┬───────────────────┘
-                                                       │ std::process::Command
-                                              ┌────────┼────────┐
-                                            Task1    Task2    TaskN  ← OS processes
-```
+## Run your first task
 
-The daemon can run in two modes:
+### Desktop
 
-- **Session only** (default): the GUI starts the daemon as a child process and stops it on exit. Cron schedules and auto-restart are active only while the window is open.
-- **Daemon mode** (Launch at login ON): the daemon is registered as a user-level autostart service (systemd user unit on Linux, LaunchAgent on macOS, registry entry on Windows) and keeps running after the window is closed. Cron and auto-restart survive the GUI closing.
+1. Open Labalaba and choose **New Task**. The desktop app starts or connects to the daemon automatically.
+2. Give the task a name, choose a program and enter its arguments. Open **Advanced** to set the working directory or environment.
+3. Choose **Create Task**, then **Start**. Select **View logs** on the task card to follow its output.
 
-The daemon logic is built with **Domain-Driven Design** (DDD):
+Try the [local Python server walkthrough](docs/en/getting-started.md) for a working example.
 
-```
-crates/daemon/src/
-├── domain/          # Entities, value objects, repository traits
-├── application/     # One use case per file (StartTask, StopTask, …)
-├── infrastructure/  # YAML persistence, process spawner, log collector
-└── interface/       # axum HTTP + WebSocket server
+### Terminal
+
+Run the CLI on the computer that hosts the tasks, under the same account as the desktop app. Over SSH, run these commands in the remote shell. The dashboard can stay closed.
+
+**Windows PowerShell** · Open the folder containing `labalaba-cli.exe` and `labalaba-daemon.exe`.
+
+```powershell
+.\labalaba-cli.exe daemon start
+.\labalaba-cli.exe add "Network check" -- ping.exe -t 127.0.0.1
+.\labalaba-cli.exe start "Network check"
+.\labalaba-cli.exe logs "Network check" --lines 10
+.\labalaba-cli.exe stop "Network check"
 ```
 
----
-
-## 📦 Installation
-
-### Download Binary *(recommended)*
-
-Grab the latest release for your platform:
-
-| Platform | Download |
-|---|---|
-| Windows (x64) | [labalaba-windows-x64.msi](https://github.com/rizquuula/labalaba/releases) |
-| Linux (x64) | [labalaba-linux-x64.AppImage](https://github.com/rizquuula/labalaba/releases) |
-| macOS | [labalaba-macos.dmg](https://github.com/rizquuula/labalaba/releases) |
-
-### Build from Source
-
-**Prerequisites:** Rust 1.75+, Node.js 18+, npm
-
-```bash
-git clone https://github.com/rizquuula/labalaba.git
-cd labalaba
-
-make install        # install frontend npm dependencies
-make dev            # run Tauri with frontend hot reload
-make release-linux  # use release-windows or release-mac on the corresponding OS
-```
-
-### Local checks and releases
-
-Run `cargo test -p labalaba-daemon -p labalaba-shared`, `npm --prefix gui test` and `make check` locally. Use `cargo audit` with cargo-audit installed to check Rust dependencies for known advisories.
-
-GitHub Actions runs only when a new release tag matching `vMAJOR.MINOR.PATCH` is pushed (for example, `v1.2.10`). Branch pushes, pull requests and manual dispatches do not start builds. The [release workflow](.github/workflows/release.yml) publishes the draft after all five desktop targets finish and the updater manifest passes validation.
-
----
-
-## 🚀 Quick Start
-
-**1. Launch the app**
-
-Open Labalaba. The daemon starts automatically as a background process — nothing else to install or run.
-
-**2. Add a task**
-
-Click **New Task** → fill in the executable path → **Create Task**.
-
-**3. Start it**
-
-Hit ▶ **Start** on the task card. Logs stream in real time.
-
----
-
-## Command line
-
-Run `labalaba-cli` from the installation folder or add that folder to your PATH. In PowerShell, use `.\labalaba-cli.exe` from the folder containing both executables.
+**Linux and macOS** · With `labalaba-cli` on your `PATH`, run a one-time command and read its saved output.
 
 ```sh
 labalaba-cli daemon start
-labalaba-cli list
-labalaba-cli start "My API Server"
-labalaba-cli logs "My API Server" --follow
-labalaba-cli version
-labalaba-cli versions --limit 5
-labalaba-cli update --check
+labalaba-cli add greeting -- /bin/echo "Hello from Labalaba"
+labalaba-cli start greeting
+labalaba-cli logs greeting
 ```
 
-Version history and update checks work with the daemon stopped. See [desktop updates from the terminal](docs/en/command-line.md#versions-and-desktop-updates) for signed downloads and installation on each platform.
+`daemon start` reuses a running daemon. Run `add` once per example. Use the saved name or the UUID from `list` for later commands.
 
-Use an existing task name or ID. For a terminal-only build, run `cargo build --locked --release -p labalaba-daemon --bins`. The CLI and daemon are written to `target/release/`. See the [command-line guide](docs/en/command-line.md) for creating tasks, Windows examples, JSON output and portable mode.
+| Goal | Command |
+| --- | --- |
+| List tasks and PIDs | `labalaba-cli list` |
+| Get counts for a script | `labalaba-cli status --json` |
+| Stream new output until Ctrl+C | `labalaba-cli logs "Inventory API" --follow` |
+| Check the CLI and daemon versions | `labalaba-cli version` and `labalaba-cli daemon status` |
+| List recent releases | `labalaba-cli versions --limit 5` |
+| Check for a newer release | `labalaba-cli update --check` |
 
-## ⚙️ Configuration
+## Keep tasks running
 
-Tasks are stored in `tasks.yaml` in the data directory (repo root in dev via `LABALABA_DATA_DIR`; the platform per-user data directory in production — e.g. `%APPDATA%\labalaba` on Windows):
+Closing the window hides Labalaba in the tray. Choosing **Quit** can also shut down a daemon the GUI started. For unattended use, enable **Launch at login** or start the daemon independently before opening the GUI. [Background operation](docs/en/background-service.md)
 
-```yaml
-tasks:
-  - id: "550e8400-e29b-41d4-a716-446655440000"
-    name: "My API Server"
-    executable: "C:\\Apps\\server.exe"
-    arguments: ["--port", "8080"]
-    working_directory: "C:\\Apps"
-    environment:
-      NODE_ENV: "production"
-    run_as_admin: false
-    auto_restart: true
-    schedule: null           # or cron: "0 */6 * * *"
-    startup_delay_ms: 0
-    depends_on: []
+- [Schedule jobs](docs/en/scheduling.md) with cron in UTC or enable [automatic restarts](docs/en/auto-restart.md) for unexpected exits.
+- [Monitor tasks](docs/en/managing-tasks.md) by PID, CPU and memory. Read [saved logs](docs/en/logs.md) or follow live output from either client.
+- [Configure storage](docs/en/configuration-files.md) in the per-user data directory, use Windows portable mode or set `LABALABA_DATA_DIR` for both clients.
+
+## Upgrade and recover
+
+Back up `tasks.yaml` and `settings.yaml`, record the running PIDs and install matching versions of the GUI, daemon and CLI. Windows MSI users should use the matching MSI. See the [update methods for each platform](docs/en/command-line.md#install-the-latest-stable-release).
+
+**Monitoring and live logs recover differently.** A graceful daemon shutdown leaves managed processes alone, though programs that depend on an open terminal or output pipe may exit. The replacement daemon verifies saved PIDs and resumes monitoring surviving processes. Saved logs remain readable. To capture new output from a recovered task, restart that task when convenient.
+
+[Upgrade checklist](docs/en/command-line.md#verify-a-desktop-upgrade) · [Troubleshooting](docs/en/troubleshooting.md) · [FAQ](docs/en/faq.md)
+
+## Build from source
+
+With stable Rust and Cargo installed, build the CLI and daemon without the desktop toolchain.
+
+```sh
+git clone https://github.com/rizquuula/Labalaba.git
+cd Labalaba
+cargo build --locked --release -p labalaba-daemon --bins
 ```
 
-App settings are in `settings.yaml`:
+Keep the two executables together in `target/release/`. For the desktop app, install Node.js 22, npm, Make and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), then run `make install` and `make dev` from a POSIX shell.
 
-```yaml
-theme: "dark"              # "dark" | "light"
-log_buffer_lines: 5000
-notifications_enabled: true
-auto_check_updates: true
-launch_at_login: false     # true = daemon mode; survives window close
-```
+## Contribute
 
-> **Data directory:** set `LABALABA_DATA_DIR` to override where `tasks.yaml`, `settings.yaml`, and `logs/` are stored. On Windows you can instead turn on **portable mode** from Settings → Data Location, which keeps all data in a `data/` folder next to the executable, so the app and its data stay in one place.
+The desktop app uses Tauri, SvelteKit and TypeScript. The Rust daemon serves a [local HTTP and WebSocket API](docs/en/api.md) on `127.0.0.1`. The [development guide](docs/en/development.md) covers project structure, local tests and pull requests. To improve a guide, edit [the Markdown sources](docs/README.md).
 
----
+GitHub Actions runs on new stable release tags only. The [release workflow](.github/workflows/release.yml) publishes the desktop packages and updater manifest, then deploys the documentation. Run checks locally before opening a pull request.
 
-## 🛠️ Tech Stack
+## License
 
-| Layer | Technology |
-|---|---|
-| **GUI** | [Tauri 2](https://tauri.app/) + [SvelteKit 5](https://svelte.dev/) + TypeScript |
-| **Daemon** | Rust + [tokio](https://tokio.rs/) — separate sidecar process |
-| **Transport** | Local HTTP + WebSocket (`axum`) on `127.0.0.1`, token-authenticated |
-| **Persistence** | YAML (`serde_yaml`) |
-| **Scheduling** | Standard 5-field cron expressions (`cron` crate) |
-| **Styling** | Glassmorphism CSS with CSS custom properties |
-
----
-
-## 📈 Star History
-
-<a href="https://star-history.com/#rizquuula/labalaba&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=rizquuula/labalaba&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=rizquuula/labalaba&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=rizquuula/labalaba&type=Date" />
-  </picture>
-</a>
-
----
-
-## 🤝 Contributing
-
-Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) first.
-
-```bash
-# Fork the repo, then:
-git clone https://github.com/YOUR_USERNAME/labalaba.git
-cd labalaba
-
-# Create a feature branch
-git checkout -b feat/my-feature
-
-# Make changes, then run checks
-cargo check -p labalaba-daemon
-cd gui && npm run check
-
-# Commit and open a PR
-git commit -m "feat: add my feature"
-git push origin feat/my-feature
-```
-
-### Project Structure
-
-```
-labalaba/
-├── crates/
-│   ├── daemon/        # Process manager logic (Rust, DDD) — lib + standalone bin
-│   └── shared/        # Shared types (DTOs, API models)
-├── gui/
-│   ├── src/           # SvelteKit frontend
-│   │   ├── lib/
-│   │   │   ├── api/         # Tauri invoke/listen clients
-│   │   │   ├── components/  # UI components
-│   │   │   └── stores/      # Svelte stores (tasks, theme, settings)
-│   │   └── styles/    # Glassmorphism + theme CSS
-│   └── src-tauri/     # Tauri app — embeds daemon logic + Tauri commands
-└── docs/              # Design documents & assets
-```
-
----
-
-## 📄 License
-
-MIT © [M Razif Rizqullah](https://github.com/rizquuula)
-
----
-
-<div align="center">
-
-**If Labalaba saves you time, consider giving it a ⭐**
-
-Made with ❤️ and a lot of ☕ in Rust
-
-</div>
+[MIT](LICENSE) © Muhammad Razif Rizqullah

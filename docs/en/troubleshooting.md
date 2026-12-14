@@ -1,105 +1,68 @@
 # Troubleshooting
 
-A practical guide to common problems and how to fix them.
+## Daemon connection or startup failure
 
----
+Check the daemon status bar at the bottom of the desktop window. If it says **Daemon stopped**, select **Start**. From the terminal, use the CLI from the same installation and user account.
 
-## Task won't start
-
-**Possible causes and fixes:**
-
-- **Wrong path** — Open the task's edit form and double-check the **Executable / Script Path**. Copy-paste the path from your file manager to avoid typos.
-- **Missing permissions** — On macOS or Linux, the file may not be executable. Open a terminal and run `chmod +x /path/to/your/program`, then try again.
-- **Wrong working directory** — If your program expects to find files relative to its location, make sure **Working Directory** is set to the correct folder. Leave it blank to use the app's own directory.
-
----
-
-## Task immediately shows "crashed"
-
-A task shows **crashed** when it exits with a non-zero (error) code.
-
-- Check the **Logs** panel for any error message the program printed before it quit.
-- Review the **arguments** you passed — a typo or a missing required flag will often cause an instant exit.
-- Check that any **environment variables** the program needs are set correctly in the task's **Environment** section.
-
----
-
-## No logs appear
-
-Three common reasons:
-
-1. **The task is Run as Admin (Windows)** — When a task is elevated via UAC, its output cannot be captured by Labalaba. The logs panel will be empty. This is a Windows limitation. See [Admin Elevation](./admin-elevation.md).
-2. **The task was recovered after an app restart** — The new daemon can monitor an existing process by PID, but the previous output stream closed with the old daemon. Restart the task when convenient to resume live logs.
-3. **The task simply hasn't printed anything yet** — Some programs buffer their output or only log after certain events. Wait a moment, or check the program's own documentation.
-
----
-
-## "Cannot connect to daemon" or port conflict
-
-The embedded engine uses a local port (default **27015**) for internal communication. If another program on your computer is already using that port, Labalaba cannot start its engine.
-
-**Fix:**
-
-1. Open **Settings** (gear icon).
-2. Under **Daemon**, change **Daemon Port** to a different value (any number from 1024 to 65535 that isn't in use).
-3. Click **Save Settings** and restart Labalaba.
-
----
-
-## A scheduled task never fires
-
-The **Cron Schedule** field uses a **6-field** format that includes seconds:
-
-```
-second  minute  hour  day-of-month  month  day-of-week
+```sh
+labalaba-cli daemon status
+labalaba-cli daemon start
+labalaba-cli list
 ```
 
-The placeholder shown in the UI has 5 fields (a common format), but Labalaba requires the 6-field version. For example, to run every day at 9 AM UTC:
+If the issue persists, check the startup error.
 
-```
-0 0 9 * * *
-```
+| Symptom | What to check |
+|---|---|
+| Port is occupied or the listener did not respond as Labalaba | The default local port is `27015`. Free it if you control the listener, or set `daemon_port` in the active `settings.yaml` to an unused port between 1024 and 65535. If a healthy daemon is connected, save the new port through Settings and select **Restart** in the status bar. |
+| A saved port keeps showing the previous value | The daemon continues to listen on the previous port until restarted. Restart it from the status bar or run `labalaba-cli daemon stop`, then `labalaba-cli daemon start`. |
+| Daemon binary is missing | Restore the companion executable beside the CLI or app. Use both binaries from the same release. If the binary is elsewhere, set `LABALABA_DAEMON_BIN` to its full path before launching. |
+| Authentication failed or `daemon.token` cannot be read | Check the user account and `LABALABA_DATA_DIR` in both processes. For Windows portable mode, run the CLI beside the portable marker or set the override to the active portable data folder. |
+| Daemon exits during startup | Quit the desktop app and run the companion daemon in the foreground with `LABALABA_DATA_DIR` set to the active data folder. Confirm the daemon is offline first. Read the error in the terminal and use Ctrl+C to stop the foreground daemon when finished. |
 
-All times are interpreted as UTC. See [Scheduling (Cron)](./scheduling.md) for a full reference.
+If the desktop app cannot connect, quit it from the tray before editing `settings.yaml`. Open the file in the active data directory, preserve the other settings, and relaunch Labalaba after saving. [Data directory](./configuration-files.md#data-directory)
 
----
+On Windows, run `.\labalaba-cli.exe` or `.\labalaba-daemon.exe` from the installation folder if those binaries are outside your PATH. [Command line](./command-line.md)
 
-## Hand-edited tasks.yaml or settings.yaml changes get overwritten
+## Task fails to start or crashes
 
-Labalaba writes to these files whenever you save changes in the UI. If the app is open at the same time you edit the file, it may overwrite your edits on the next save.
+1. Check **Executable or script path** and confirm the file exists. Use an absolute path if a program works in your terminal but the daemon cannot find it.
+2. Check **Working Directory** under **Advanced**. Set it to the folder containing files the program reads through relative paths.
+3. Check **Arguments** and **Environment Variables**. Use double quotes around a single argument with spaces in the desktop form. In the CLI, use shell quoting and put program arguments after `--`.
+4. Check the task's logs for startup errors. If needed, run the same command with the same working directory from a terminal to see what it prints.
+5. For a program that you own and intend to execute directly on Linux or macOS, make it executable with `chmod +x /path/to/program`. For a script, verify that its interpreter is installed and accessible to the daemon.
 
-**Fix:** Always close Labalaba before editing either file by hand, then reopen it. See [Configuration Files](./configuration-files.md).
+If the task is **Starting**, check its configured startup delay. After a daemon restart, a task can also show **Starting** while the daemon verifies saved process IDs. Allow that check to finish before starting the same program separately. [Creating tasks](./creating-tasks.md)
 
----
+## Logs are empty or stop updating
 
-## Update check fails
+- **The task was recovered after a daemon restart.** View saved history, then restart the task when convenient to resume live capture.
+- **The task runs elevated on Windows.** UAC-elevated tasks have no captured stdout or stderr. Check whether the program writes its own logs. [Admin elevation](./admin-elevation.md)
+- **The program has produced little or no output.** Check whether it buffers output or requires a verbosity flag. Run it in a terminal to compare.
+- **The log directory changed.** Look in the previous directory for older files. Restart the task to open a writer in the new location. [Task logs](./logs.md)
 
-If clicking **Check for Updates Now** returns an error:
+## Scheduled task did not run
 
-- Make sure you have an active internet connection.
-- Check that your firewall or security software allows Labalaba to make outbound HTTPS requests to `github.com`.
-- Try again later — GitHub may be temporarily unavailable.
+Check **Cron Schedule** under **Advanced**. For 09:00 UTC daily, use `0 9 * * *` or `0 0 9 * * *`. The six-field form adds seconds at the start. Convert your desired local time to UTC.
 
-You can always download the latest release manually from `https://github.com/rizquuula/labalaba/releases`.
+The daemon must be running at the scheduled time. Missed runs are skipped, and a scheduled start does not launch a second copy of a running task. Check the daemon status bar, and check the task's working directory and logs if it launches and immediately exits. [Scheduling](./scheduling.md)
 
----
+## A task keeps restarting
 
-## A task keeps restarting then stops
+When repeated crashes exhaust the five automatic restart attempts, the task stays **Crashed**. Check the first error in its logs, correct the command or its environment, and start the task manually to verify the fix. [Auto-restart](./auto-restart.md)
 
-Auto-restart only triggers on a non-zero exit. If a task keeps crashing and restarting, Labalaba backs off gradually (3 → 6 → 12 → 24 → 48 seconds, capped at 60) and stops after **5 consecutive failed attempts**, leaving the task as **crashed**.
+## Tasks are missing after a configuration change
 
-The counter resets automatically if the task stays up for at least 30 seconds. A manual **Start** or **Restart** also clears the counter.
+1. Compare **Settings**, **Data Location** with the CLI environment. Confirm that both are reading the same directory and the `config_path` points to the expected task file.
+2. If you switched portable mode, check the previous directory. The switch preserves existing destination files, so a task file already there takes precedence over the source copy.
+3. If YAML edits caused the problem, quit the app from the tray and stop the daemon. Work from a separate copy of the current file or restore a known good backup. Check indentation, UUIDs, string values, and the `schedule.cron` structure.
+4. If the daemon could only read some entries, look beside the task file for `tasks.yaml.corrupt-backup` or the equivalent backup for a custom filename. Copy it to a safe location before making further changes. The daemon attempts to preserve the original and recover entries it can parse.
+5. Start the daemon again and verify the task names with `labalaba-cli list` before editing tasks in the app.
 
-To understand why the task keeps crashing, check its logs for error output. See [Auto-restart](./auto-restart.md) for full details.
+If a hand-edited settings file appears to have no effect, check that the YAML parses and relaunch the daemon. Unreadable settings fall back to defaults. [Configuration files](./configuration-files.md)
 
----
+## Update check or installation fails
 
-## Related
+Run **Check for Updates Now** under **Updates** in Settings. If the request fails, confirm the machine can reach GitHub over HTTPS. To check with the GUI closed, run `labalaba-cli update --check`.
 
-- [Auto-restart](./auto-restart.md)
-- [Scheduling (Cron)](./scheduling.md)
-- [Admin Elevation](./admin-elevation.md)
-- [Configuration Files](./configuration-files.md)
-- [Settings](./settings.md)
-- [FAQ](./faq.md)
-- [Back to home](./README.md)
+If your package lacks **Install Update**, or the installer reports an error, use the installation method for your package and verify the running version afterward. [Update from the command line](./command-line.md#versions-and-desktop-updates)

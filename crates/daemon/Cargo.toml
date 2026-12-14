@@ -2,6 +2,7 @@
 name = "labalaba-daemon"
 version = "1.2.10"
 edition = "2021"
+default-run = "labalaba-daemon"
 
 [lib]
 name = "labalaba_daemon"
@@ -11,7 +12,13 @@ path = "src/lib.rs"
 name = "labalaba-daemon"
 path = "src/main.rs"
 
+[[bin]]
+name = "labalaba-cli"
+path = "src/bin/labalaba-cli/main.rs"
+
 [dependencies]
+clap = { version = "4.5", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
+tokio-tungstenite = "0.28"
 labalaba-shared = { path = "../shared" }
 serde = { workspace = true }
 serde_json = { workspace = true }

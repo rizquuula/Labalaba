@@ -93,11 +93,12 @@ Building from source lets you run the latest development version or create a dis
 
 4. To build a distributable installer/package for your current OS:
    ```bash
+   make sidecar
    cd gui && npm run tauri build
    ```
    The finished bundles are written to:
    ```
-   gui/src-tauri/target/release/bundle/
+   target/release/bundle/
    ```
 
 ---

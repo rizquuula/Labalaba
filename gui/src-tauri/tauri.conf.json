@@ -32,7 +32,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": ["binaries/labalaba-daemon"],
+    "externalBin": ["binaries/labalaba-daemon", "binaries/labalaba-cli"],
     "windows": {
       "nsis": {
         "installerHooks": "installer-hooks.nsh"

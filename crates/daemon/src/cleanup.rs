@@ -5,8 +5,7 @@ use std::time::Duration;
 /// Returns `Ok(true)` if the daemon was stopped, `Ok(false)` if it was already
 /// down (no token file, or connection refused before the request was sent).
 pub async fn stop_running_daemon() -> anyhow::Result<bool> {
-    let (settings, _) = crate::load_settings().await;
-    stop_daemon_on_port(settings.daemon_port).await
+    stop_daemon_on_port(crate::connection_port().await).await
 }
 
 /// The GUI knows which port it connected to. A saved port change only takes
@@ -30,6 +29,8 @@ pub async fn stop_daemon_on_port(port: u16) -> anyhow::Result<bool> {
 
     let url = format!("http://127.0.0.1:{port}/api/system/shutdown");
     let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(3))
         .build()?;
 
@@ -75,6 +76,8 @@ pub async fn stop_daemon_on_port(port: u16) -> anyhow::Result<bool> {
 pub async fn daemon_health(port: u16) -> Option<String> {
     let url = format!("http://127.0.0.1:{port}/api/health");
     let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(2))
         .build()
         .ok()?;
@@ -224,7 +227,7 @@ pub fn purge_user_data_in(
         })
         .unwrap_or_else(|| (base.join("tasks.yaml"), base.join("logs")));
 
-    for file in [&base.join("daemon.token"), &config_resolved, &settings_yaml] {
+    for file in [&base.join("daemon.port"), &base.join("daemon.token"), &config_resolved, &settings_yaml] {
         if file.exists() {
             match std::fs::remove_file(file) {
                 Ok(()) => tracing::info!("Purged {}", file.display()),
@@ -261,8 +264,7 @@ pub fn purge_user_data_in(
 /// Stop the running daemon, remove its autostart entry, and optionally purge
 /// all user data.
 pub async fn cleanup(purge: bool) -> anyhow::Result<()> {
-    let (settings, _) = crate::load_settings().await;
-    cleanup_on_port(purge, settings.daemon_port).await
+    cleanup_on_port(purge, crate::connection_port().await).await
 }
 
 pub async fn cleanup_on_port(purge: bool, port: u16) -> anyhow::Result<()> {

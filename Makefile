@@ -15,38 +15,40 @@ dev: sidecar-dev ## Start Tauri app (daemon + GUI with hot-reload)
 stop: ## Kill all dev processes (daemon + Tauri)
 	@powershell -ExecutionPolicy Bypass -File scripts/stop.ps1
 
-# NOTE: release-windows requires gui/src-tauri/binaries/labalaba-daemon-<triple>.exe staged first.
-# CI handles staging via the "Build daemon sidecar" step in release.yml.
-release-windows: ## Build Tauri release for Windows → dist/labalaba-v$(VERSION).exe
+release-windows: sidecar ## Build Tauri release for Windows → dist/labalaba-v$(VERSION).exe
 	cd gui && npm run tauri build
 	@mkdir -p dist
-	cp gui/src-tauri/target/release/labalaba-gui.exe dist/labalaba-v$(VERSION).exe
+	cp "$(TARGET_DIR)/release/labalaba-gui.exe" dist/labalaba-v$(VERSION).exe
+	cp "$(TARGET_DIR)/release/labalaba-daemon.exe" "$(TARGET_DIR)/release/labalaba-cli.exe" dist/
 	@echo "Output: dist/labalaba-v$(VERSION).exe"
 
 release-linux: sidecar ## Build Tauri release for Linux → dist/labalaba-v$(VERSION)
 	cd gui && npm run tauri build
 	@mkdir -p dist
-	cp gui/src-tauri/target/release/labalaba-gui dist/labalaba-v$(VERSION)
+	cp "$(TARGET_DIR)/release/labalaba-gui" dist/labalaba-v$(VERSION)
+	cp "$(TARGET_DIR)/release/labalaba-daemon" "$(TARGET_DIR)/release/labalaba-cli" dist/
 	@echo "Output: dist/labalaba-v$(VERSION)"
 
 release-mac: sidecar ## Build Tauri release for macOS → dist/labalaba-v$(VERSION).app
 	cd gui && npm run tauri build
 	@mkdir -p dist
-	cp -r gui/src-tauri/target/release/bundle/macos/labalaba-gui.app dist/labalaba-v$(VERSION).app
+	cp -r "$(TARGET_DIR)/release/bundle/macos/Labalaba.app" dist/labalaba-v$(VERSION).app
 	@echo "Output: dist/labalaba-v$(VERSION).app"
 
 build-be: ## Build backend only (release)
 	cargo build -p labalaba-daemon --release
 
-sidecar: ## Build the daemon and stage it as a Tauri sidecar (release, host target)
+sidecar: ## Build and stage the daemon and CLI for Tauri (release, host target)
 	cargo build -p labalaba-daemon --release
 	@mkdir -p gui/src-tauri/binaries
 	cp "$(TARGET_DIR)/release/labalaba-daemon$(EXE)" "gui/src-tauri/binaries/labalaba-daemon-$(HOST_TRIPLE)$(EXE)"
+	cp "$(TARGET_DIR)/release/labalaba-cli$(EXE)" "gui/src-tauri/binaries/labalaba-cli-$(HOST_TRIPLE)$(EXE)"
 
-sidecar-dev: ## Build the daemon (debug) and stage it as a sidecar for `tauri dev`
+sidecar-dev: ## Build and stage the daemon and CLI for Tauri (debug, host target)
 	cargo build -p labalaba-daemon
 	@mkdir -p gui/src-tauri/binaries
 	cp "$(TARGET_DIR)/debug/labalaba-daemon$(EXE)" "gui/src-tauri/binaries/labalaba-daemon-$(HOST_TRIPLE)$(EXE)"
+	cp "$(TARGET_DIR)/debug/labalaba-cli$(EXE)" "gui/src-tauri/binaries/labalaba-cli-$(HOST_TRIPLE)$(EXE)"
 
 check: ## Svelte + TypeScript validation
 	cd gui && npm run check

@@ -77,6 +77,14 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     labalaba_daemon::infrastructure::net::disable_handle_inheritance(&listener)?;
 
+    // A saved port change only applies at the next start. New CLI processes
+    // need to find the current listener while the settings file is ahead of it.
+    let port_file = labalaba_daemon::data_dir().join("daemon.port");
+    let bound_port = listener.local_addr()?.port().to_string();
+    if let Err(e) = std::fs::write(&port_file, &bound_port) {
+        tracing::warn!("Cannot record the active daemon port: {e}");
+    }
+
     tracing::info!("Labalaba daemon listening on http://{}", addr);
 
     axum::serve(listener, app)
@@ -85,6 +93,9 @@ async fn main() -> anyhow::Result<()> {
 
     // Reached only after graceful shutdown has drained in-flight requests and
     // log writers were flushed in shutdown_signal — the process is now exiting.
+    if std::fs::read_to_string(&port_file).as_ref().ok() == Some(&bound_port) {
+        let _ = std::fs::remove_file(port_file);
+    }
     tracing::info!("Daemon shut down cleanly");
     Ok(())
 }

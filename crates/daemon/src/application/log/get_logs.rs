@@ -36,6 +36,9 @@ impl GetLogs {
         // path. `settings.log_dir` is relative to the data dir (see lib.rs::resolve),
         // NOT to the daemon's CWD — reading it raw here made the history fetch look
         // in `./logs` relative to wherever the daemon happened to be launched from.
+        // A newly attached client can miss the last live broadcast while its
+        // corresponding file entry is still buffered.
+        self.state.log_writer.flush_task(task_id).await?;
         let log_dir = self.state.log_writer.log_dir().await;
 
         read_recent_lines(&log_dir, task_id, limit, offset, max_rotated).await
@@ -202,7 +205,7 @@ mod tests {
             line: "hello from the resolved dir".to_string(),
         };
         state.log_writer.write(&id, &entry).await.unwrap();
-        state.log_writer.close(&id).await; // force it to disk
+        // Leave the writer open and below its automatic flush threshold.
 
         let out = GetLogs { state }.execute(&id, 100, 0).await.unwrap();
         assert_eq!(out.len(), 1, "history fetch looked in the wrong directory");

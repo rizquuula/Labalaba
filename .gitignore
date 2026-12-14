@@ -17,6 +17,7 @@ AGENTS.md
 
 tasks.yaml
 daemon.token
+daemon.port
 scripts/transfer.ps1
 opencode.json
 /tmp/

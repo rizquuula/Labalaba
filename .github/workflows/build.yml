@@ -50,8 +50,8 @@ jobs:
         working-directory: gui
         run: npm install
 
-      - name: Build daemon (release)
-        run: cargo build -p labalaba-daemon --release
+      - name: Build and stage sidecars
+        run: make sidecar
 
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
@@ -65,6 +65,6 @@ jobs:
         with:
           name: labalaba-${{ matrix.platform }}
           path: |
-            gui/src-tauri/target/release/bundle/
+            target/release/bundle/
           if-no-files-found: warn
           retention-days: 7

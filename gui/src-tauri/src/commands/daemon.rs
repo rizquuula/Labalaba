@@ -346,8 +346,7 @@ pub(crate) fn resolve_daemon_bin() -> Option<PathBuf> {
 
 pub fn start_or_connect_daemon() -> anyhow::Result<(DaemonConnection, Option<std::process::Child>)> {
     let base = labalaba_daemon::data_dir();
-    let (settings, _) = tauri::async_runtime::block_on(labalaba_daemon::load_settings());
-    let port = settings.daemon_port;
+    let port = tauri::async_runtime::block_on(labalaba_daemon::connection_port());
 
     let base_url = format!("http://127.0.0.1:{port}");
     let ws_url = format!("ws://127.0.0.1:{port}");

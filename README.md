@@ -37,6 +37,7 @@
 
 | Feature | Description |
 |---|---|
+| **Command line** | [Manage tasks and logs from a terminal](docs/en/command-line.md) with or without the GUI |
 | 🚀 **Process Spawner** | Launch any `.exe`, script, or binary with custom args and environment |
 | 📋 **Task Persistence** | Tasks saved to `tasks.yaml` — survive restarts, start manually |
 | 📡 **Real-time Logs** | Live terminal-style log viewer with stdout/stderr per task |
@@ -130,6 +131,19 @@ Click **New Task** → fill in the executable path → **Create Task**.
 Hit ▶ **Start** on the task card. Logs stream in real time.
 
 ---
+
+## Command line
+
+Run `labalaba-cli` from the installation folder or add that folder to your PATH. In PowerShell, use `.\labalaba-cli.exe` from the folder containing both executables.
+
+```sh
+labalaba-cli daemon start
+labalaba-cli list
+labalaba-cli start "My API Server"
+labalaba-cli logs "My API Server" --follow
+```
+
+Use an existing task name or ID. For a terminal-only build, run `cargo build --locked --release -p labalaba-daemon --bins`. The CLI and daemon are written to `target/release/`. See the [command-line guide](docs/en/command-line.md) for creating tasks, Windows examples, JSON output and portable mode.
 
 ## ⚙️ Configuration
 

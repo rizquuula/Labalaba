@@ -108,18 +108,21 @@ jobs:
         working-directory: gui
         run: npm install
 
-      - name: Build daemon sidecar
+      - name: Build and stage sidecars
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          cargo build -p labalaba-daemon --release --target ${{ matrix.target }}
+          cargo build -p labalaba-daemon --release --target "$TARGET"
           mkdir -p gui/src-tauri/binaries
-          SRC="target/${{ matrix.target }}/release/labalaba-daemon"
-          DEST="gui/src-tauri/binaries/labalaba-daemon-${{ matrix.target }}"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "${SRC}.exe" "${DEST}.exe"
-          else
-            cp "$SRC" "$DEST"
+          EXE_SUFFIX=""
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            EXE_SUFFIX=".exe"
           fi
+          for binary in labalaba-daemon labalaba-cli; do
+            cp "target/$TARGET/release/${binary}${EXE_SUFFIX}" \
+              "gui/src-tauri/binaries/${binary}-${TARGET}${EXE_SUFFIX}"
+          done
 
       - name: Build and upload to release
         uses: tauri-apps/tauri-action@v0

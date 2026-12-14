@@ -84,7 +84,7 @@ pub struct TaskDto {
 }
 
 /// Payload for creating or updating a task
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TaskRequest {
     pub description: String,
     pub executable: String,

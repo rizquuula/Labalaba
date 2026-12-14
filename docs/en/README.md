@@ -34,6 +34,7 @@ Labalaba lets you spawn, monitor, and control any program on your computer — s
 2. [Getting Started](./getting-started.md) — Create and run your very first task in three steps
 
 ### 📦 Working with tasks
+- [Command line](./command-line.md) — Use the CLI with or without the desktop app
 3. [Creating Tasks](./creating-tasks.md) — The complete task form reference: every field explained
 4. [Managing Tasks](./managing-tasks.md) — Status, start/stop/restart, editing, deleting, search, and live stats
 

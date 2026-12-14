@@ -382,6 +382,22 @@ pub async fn load_settings() -> (AppSettings, String) {
     (AppSettings::default(), settings_path_str)
 }
 
+/// Prefer the active listener when a new port has been saved but the daemon
+/// has not restarted yet. A file left behind after a crash is only a hint.
+pub async fn connection_port() -> u16 {
+    let configured = load_settings().await.0.daemon_port;
+    let recorded = tokio::fs::read_to_string(data_dir().join("daemon.port"))
+        .await
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok());
+    if let Some(port) = recorded.filter(|p| *p != configured) {
+        if daemon_health(port).await.is_some() {
+            return port;
+        }
+    }
+    configured
+}
+
 /// Initialize the full daemon AppState, recover task states, and spawn the restart loop.
 ///
 /// `log_event_callback` — when `Some`, called for every log line produced by managed tasks.

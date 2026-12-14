@@ -56,10 +56,15 @@ impl WriterHandle {
     /// Flush iff the policy threshold (line count or elapsed time) is met.
     async fn maybe_flush(&mut self) -> anyhow::Result<()> {
         if self.pending_lines >= FLUSH_EVERY_LINES || self.last_flush.elapsed() >= FLUSH_EVERY {
-            self.writer.flush().await?;
-            self.pending_lines = 0;
-            self.last_flush = Instant::now();
+            self.flush().await?;
         }
+        Ok(())
+    }
+
+    async fn flush(&mut self) -> anyhow::Result<()> {
+        self.writer.flush().await?;
+        self.pending_lines = 0;
+        self.last_flush = Instant::now();
         Ok(())
     }
 }
@@ -231,6 +236,19 @@ impl LogFileWriter {
         Ok(())
     }
 
+    /// Make pending output visible to history readers without creating a
+    /// file for a task that has not produced any output.
+    pub async fn flush_task(&self, task_id: &TaskId) -> anyhow::Result<()> {
+        let handle = self.writers.lock().await.get(task_id).cloned();
+        if let Some(handle) = handle {
+            let mut h = handle.lock().await;
+            if h.pending_lines > 0 {
+                h.flush().await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Flush every open writer whose buffered lines have been waiting at least
     /// `FLUSH_EVERY`. Drives the time half of the flush policy, which `write`
     /// alone cannot: `maybe_flush` only runs *from a write*, so a task that logs
@@ -244,12 +262,9 @@ impl LogFileWriter {
         for handle in handles {
             let mut h = handle.lock().await;
             if h.pending_lines > 0 && h.last_flush.elapsed() >= FLUSH_EVERY {
-                if let Err(e) = h.writer.flush().await {
+                if let Err(e) = h.flush().await {
                     tracing::warn!("Background log flush failed: {}", e);
-                    continue;
                 }
-                h.pending_lines = 0;
-                h.last_flush = Instant::now();
             }
         }
     }

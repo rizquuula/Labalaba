@@ -168,3 +168,25 @@ fn cli_controls_a_live_process_and_reads_its_logs() {
     app.json(&["remove", "worker", "--yes"]);
     app.json(&["daemon", "stop"]);
 }
+
+#[test]
+fn version_and_update_options_work_without_a_daemon() {
+    let app = Sandbox::new();
+    assert_eq!(
+        app.json(&["version"]),
+        serde_json::json!({"version":env!("CARGO_PKG_VERSION")})
+    );
+    for args in [
+        &["versions", "--limit", "0"][..],
+        &["releases", "--limit", "101"],
+        &["update", "--check", "--yes"],
+        &["update", "--download", ".", "--yes"],
+        &["update", "--download", ".", "--check"],
+    ] {
+        let output = app.command().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty());
+    }
+    assert!(!app.0.path().join("daemon.token").exists());
+    assert!(!app.0.path().join("daemon.port").exists());
+}

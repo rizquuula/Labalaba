@@ -38,6 +38,38 @@ labalaba-cli start greeting
 labalaba-cli logs greeting
 ```
 
+## Versions and desktop updates
+
+These commands work with the GUI closed and the daemon stopped.
+
+```sh
+labalaba-cli version
+labalaba-cli versions --limit 5
+labalaba-cli update --check --json
+labalaba-cli update --download .
+```
+
+- `version` shows the local CLI build offline. The bundled desktop app and CLI ship together. Use `daemon status` to see the version of a running daemon.
+- `versions` (alias `releases`) lists published GitHub releases with dates, links and prerelease labels. The default is 20 entries. Set `--limit` from 1 to 100.
+- `update` and `update --check` compare this build with the latest stable release. Both are read-only. With `--json`, check `available`, `current_version` and `latest_version`.
+- `update --download DIR` saves a newer signed desktop package in an existing directory. It leaves existing files intact. If the CLI is already current, the command reports that and skips the download.
+
+### Install the latest stable release
+
+Quit the desktop app, including its tray icon. Use the CLI from the installation you want to update. Installation requires `--yes`. The CLI verifies the package with the desktop updater’s public key before replacing any files or stopping a daemon.
+
+| Installation | Command |
+|---|---|
+| Windows, current-user NSIS installer | `.\labalaba-cli.exe update --yes` |
+| Linux AppImage | `labalaba-cli update --yes --appimage "$HOME/Applications/Labalaba.AppImage"` |
+| Apple silicon, writable app bundle | `/Applications/Labalaba.app/Contents/MacOS/labalaba-cli update --yes` |
+
+On Windows, the CLI checks the registered install folder, stops the daemon if needed and starts the installer. The JSON status `installer_started` confirms the handoff. Let the installer finish, then run `version` again. If installation fails, reopen Labalaba or run `daemon start`.
+
+On Linux, supply the actual AppImage file. Its signature must match the CLI version and architecture. After replacement, launch the updated AppImage and refresh any CLI copy extracted from it. Restart the app after a macOS update as well.
+
+For MSI, Debian or RPM installations, use the original installer type or package manager. For a standalone CLI or an older release without a signed manifest, see the [release assets](https://github.com/rizquuula/Labalaba/releases) or rebuild from source. The CLI installs only newer stable releases.
+
 ## Commands
 
 Use an exact, case-sensitive task name or a full task UUID. When names repeat, use the ID from `list`. A matching UUID takes priority. Run `labalaba-cli <command> --help` for all options.

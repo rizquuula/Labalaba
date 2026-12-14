@@ -145,7 +145,12 @@ labalaba-cli daemon start
 labalaba-cli list
 labalaba-cli start "My API Server"
 labalaba-cli logs "My API Server" --follow
+labalaba-cli version
+labalaba-cli versions --limit 5
+labalaba-cli update --check
 ```
+
+Version history and update checks work with the daemon stopped. See [desktop updates from the terminal](docs/en/command-line.md#versions-and-desktop-updates) for signed downloads and installation on each platform.
 
 Use an existing task name or ID. For a terminal-only build, run `cargo build --locked --release -p labalaba-daemon --bins`. The CLI and daemon are written to `target/release/`. See the [command-line guide](docs/en/command-line.md) for creating tasks, Windows examples, JSON output and portable mode.
 

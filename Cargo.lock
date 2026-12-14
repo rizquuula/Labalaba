@@ -2179,6 +2179,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "cron",
@@ -2187,6 +2188,7 @@ dependencies = [
  "futures-util",
  "labalaba-shared",
  "libc",
+ "minisign-verify",
  "mockall",
  "portable-pty",
  "reqwest 0.12.28",
@@ -2205,6 +2207,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows-sys 0.59.0",
+ "winreg 0.10.1",
 ]
 
 [[package]]

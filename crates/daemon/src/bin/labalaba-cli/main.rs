@@ -1,5 +1,6 @@
 mod client;
 mod task;
+mod update;
 
 use anyhow::{ensure, Result};
 use clap::{Parser, Subcommand};
@@ -18,19 +19,36 @@ use std::{
 };
 use task::{Options, Summary};
 
-/// Manage Labalaba tasks using the same local daemon as the desktop app.
+/// Manage Labalaba tasks and desktop app updates.
 #[derive(Parser)]
 #[command(
     name = "labalaba-cli",
     version,
-    after_help = "Use a full task ID or an exact, unique task name.\nTo work without the GUI, run labalaba-cli daemon start first."
+    after_help = "Use a full task ID or an exact, unique task name.\nFor task commands without the GUI, run labalaba-cli daemon start first."
 )]
 struct Cli {
     /// Print JSON for scripts. Live logs emit one JSON object per line.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
-    command: Command,
+    command: Action,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// Show the version of this Labalaba build offline.
+    Version,
+    /// List published GitHub releases, newest first.
+    #[command(visible_alias = "releases")]
+    Versions {
+        /// Maximum number of releases to show.
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=100))]
+        limit: u8,
+    },
+    /// Check for a stable release, download it or install it.
+    Update(update::Options),
+    #[command(flatten)]
+    Connected(Command),
 }
 
 #[derive(Subcommand)]
@@ -147,14 +165,27 @@ async fn lookup(client: &Client, selector: &str) -> Result<TaskDto> {
 impl Cli {
     async fn run(self) -> Result<()> {
         let json = self.json;
+        let command = match self.command {
+            Action::Version => {
+                let version = env!("CARGO_PKG_VERSION");
+                return output(
+                    json,
+                    &json!({"version":version}),
+                    format_args!("Labalaba {version}"),
+                );
+            }
+            Action::Versions { limit } => return update::versions(json, limit).await,
+            Action::Update(options) => return options.run(json).await,
+            Action::Connected(command) => command,
+        };
         let start = matches!(
-            self.command,
+            command,
             Command::Daemon {
                 action: Daemon::Start
             }
         );
         let client = Client::connect(start).await?;
-        match self.command {
+        match command {
             Command::Daemon { action } => {
                 let port = client.port;
                 if matches!(action, Daemon::Stop) {
@@ -244,7 +275,7 @@ impl Cli {
             }
             Command::Start { ref task } | Command::Restart { ref task } => {
                 let task = lookup(&client, task).await?;
-                let action = if matches!(self.command, Command::Start { .. }) {
+                let action = if matches!(command, Command::Start { .. }) {
                     "start"
                 } else {
                     "restart"

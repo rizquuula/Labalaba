@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { api } from '$lib/api/client';
+  import { api, resetConnection } from '$lib/api/client';
+  import { loadTasks, tasksLoading } from '$lib/stores/tasks';
 
   interface DaemonStatus {
     running: boolean;
@@ -10,108 +11,98 @@
   }
 
   let status = $state<DaemonStatus | null>(null);
-  let busy = $state(false);
   let actionLabel = $state('');
-  let pollInterval: ReturnType<typeof setInterval> | null = null;
+  let error = $state('');
+  let busy = $derived(!!actionLabel);
+  let checking = $derived((!status && !error) || (!status?.running && $tasksLoading && !busy));
+  let statusRequest = 0;
+  const statusError = 'Could not check daemon status.';
 
   async function refreshStatus() {
+    const request = ++statusRequest;
+    const latest = await invoke<DaemonStatus>('daemon_status');
+    if (request === statusRequest) status = latest;
+    return latest;
+  }
+
+  async function pollStatus() {
+    if (busy) return;
     try {
-      status = await invoke<DaemonStatus>('daemon_status');
+      await refreshStatus();
+      if (error === statusError) error = '';
     } catch (e) {
       console.error('Failed to fetch daemon status:', e);
+      if (!error) error = statusError;
     }
   }
 
   onMount(() => {
-    refreshStatus();
-    pollInterval = setInterval(refreshStatus, 3000);
+    void pollStatus();
+    const interval = setInterval(pollStatus, 3000);
+    return () => clearInterval(interval);
   });
 
-  onDestroy(() => {
-    if (pollInterval !== null) {
-      clearInterval(pollInterval);
-    }
-  });
-
-  async function handleStart() {
-    busy = true;
-    actionLabel = 'Starting…';
-    try {
-      await invoke('start_daemon');
-      await refreshStatus();
-    } catch (e) {
-      console.error('Failed to start daemon:', e);
-    } finally {
-      busy = false;
-      actionLabel = '';
-    }
-  }
-
-  async function handleStop() {
-    busy = true;
-    actionLabel = 'Stopping…';
+  async function stopDaemon() {
+    // The daemon may close the connection before replying. Verify the result.
     try {
       await api.daemon.shutdown();
-    } catch (_e) {
-      // The daemon may drop the connection as it exits — treat that as success
+    } catch { /* Check the listener below. */ }
+    for (let i = 0; i < 20; i++) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      if (!(await refreshStatus()).running) return;
     }
-    await refreshStatus();
-    busy = false;
-    actionLabel = '';
+    throw new Error('The daemon is still running. Try again.');
   }
 
-  async function handleRestart() {
-    busy = true;
-    actionLabel = 'Restarting…';
+  async function controlDaemon(action: 'start' | 'stop' | 'restart') {
+    if (busy) return;
+    actionLabel = { start: 'Starting…', stop: 'Stopping…', restart: 'Restarting…' }[action];
+    error = '';
     try {
-      try {
-        await api.daemon.shutdown();
-      } catch (_e) {
-        // ignore — daemon may close the connection on shutdown
-      }
-
-      // Poll until stopped (max 20 × 200ms = 4s)
-      for (let i = 0; i < 20; i++) {
-        await new Promise<void>((r) => setTimeout(r, 200));
+      if (action !== 'start') await stopDaemon();
+      if (action !== 'stop') {
+        await invoke('start_daemon');
+        resetConnection();
         await refreshStatus();
-        if (!status?.running) break;
-      }
-
-      await invoke('start_daemon');
-
-      // Poll until running (max 30 × 200ms = 6s)
-      for (let i = 0; i < 30; i++) {
-        await new Promise<void>((r) => setTimeout(r, 200));
-        await refreshStatus();
-        if (status?.running) break;
+        await loadTasks();
       }
     } catch (e) {
-      console.error('Restart failed:', e);
+      error = e instanceof Error ? e.message : String(e);
     } finally {
-      busy = false;
       actionLabel = '';
     }
   }
 </script>
 
+{#if error}
+  <div class="daemon-error" role="alert">
+    <span>{error}</span>
+    <button class="btn" onclick={() => error = ''}>Dismiss</button>
+  </div>
+{/if}
 <footer class="daemon-bar glass">
   <div class="status-section">
     <span
       class="status-dot"
       class:running={status?.running}
+      class:pending={busy || checking}
       aria-hidden="true"
     ></span>
-    <span class="status-label">
+    <span class="status-label" aria-live="polite">
       {#if busy && actionLabel}
         {actionLabel}
-      {:else if status?.running}
+      {:else if checking}
+        Connecting…
+      {:else if !status}
+        Status unknown
+      {:else if status.running}
         Daemon running
       {:else}
         Daemon stopped
       {/if}
     </span>
     {#if status}
-      <span class="port-badge">· :{status.port}</span>
+      <span class="port-badge">Port {status.port}</span>
     {/if}
     {#if status?.autostart}
       <span class="autostart-badge">autostart</span>
@@ -119,21 +110,18 @@
   </div>
 
   <div class="controls">
-    {#if !status?.running && !busy}
-      <button class="btn btn-sm btn-primary" onclick={handleStart} disabled={busy}>
+    {#if !status?.running && !busy && !checking}
+      <button class="btn btn-sm btn-primary" onclick={() => controlDaemon('start')} aria-label="Start daemon">
         Start
       </button>
     {/if}
     {#if status?.running && !busy}
-      <button class="btn btn-sm" onclick={handleRestart} disabled={busy}>
+      <button class="btn btn-sm" onclick={() => controlDaemon('restart')} aria-label="Restart daemon">
         Restart
       </button>
-      <button class="btn btn-sm btn-danger" onclick={handleStop} disabled={busy}>
+      <button class="btn btn-sm btn-danger" onclick={() => controlDaemon('stop')} aria-label="Stop daemon">
         Stop
       </button>
-    {/if}
-    {#if busy}
-      <span class="busy-indicator" aria-live="polite">{actionLabel}</span>
     {/if}
   </div>
 </footer>
@@ -144,7 +132,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 0 1.25rem;
-    height: 36px;
+    min-height: 42px;
     border-radius: 0;
     border-left: none;
     border-right: none;
@@ -213,9 +201,28 @@
     line-height: 1.4;
   }
 
-  .busy-indicator {
-    font-size: 0.75rem;
-    color: var(--text-muted);
-    white-space: nowrap;
+  .status-dot.pending { background: var(--status-starting); }
+
+  .daemon-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.5rem 1.25rem;
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    max-height: 25vh;
+    font-size: 0.8125rem;
+    color: var(--status-crashed);
+    background: var(--bg-glass-strong);
+  }
+
+  @media (max-width: 490px) {
+    .autostart-badge { display: none; }
+    .daemon-bar { padding-inline: 0.75rem; flex-wrap: wrap; }
+  }
+
+  @media (max-width: 380px) {
+    .port-badge { display: none; }
   }
 </style>

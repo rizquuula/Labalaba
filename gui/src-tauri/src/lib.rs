@@ -7,6 +7,14 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use commands::daemon::{DaemonHandle, connect_in_background};
 
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let quitting = Arc::new(AtomicBool::new(false));
@@ -15,10 +23,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+            show_main_window(app);
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -49,12 +54,7 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .tooltip("Labalaba")
                 .on_menu_event(move |app, event| match event.id().as_ref() {
-                    "show" => {
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
-                    }
+                    "show" => show_main_window(app),
                     "quit" => {
                         quitting_quit.store(true, Ordering::SeqCst);
                         app.exit(0);
@@ -68,11 +68,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        let app = tray.app_handle();
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
+                        show_main_window(tray.app_handle());
                     }
                 });
             // Use the app's window icon when available; skip otherwise rather
@@ -119,9 +115,11 @@ pub fn run() {
                         // Running tasks are deliberately left alive — the daemon's
                         // shutdown does not touch them, and recover_task_states
                         // re-adopts them on the next launch.
-                        let _ = tauri::async_runtime::block_on(
-                            labalaba_daemon::stop_running_daemon(),
-                        );
+                        if let Some(port) = handle.connected_port() {
+                            let _ = tauri::async_runtime::block_on(
+                                labalaba_daemon::cleanup::stop_daemon_on_port(port),
+                            );
+                        }
                         if matches!(child.try_wait(), Ok(None)) {
                             let _ = child.kill();
                         }

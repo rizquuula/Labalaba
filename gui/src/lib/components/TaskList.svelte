@@ -1,42 +1,67 @@
 <script lang="ts">
   import { tasks, tasksLoading, tasksError } from '$lib/stores/tasks';
-  import { settings } from '$lib/stores/settings';
-  import { derived } from 'svelte/store';
   import TaskCard from './TaskCard.svelte';
   import type { TaskDto } from '$lib/api/client';
 
-  let { onViewLogs, onEdit, onAddNew } = $props<{
+  let { onViewLogs, onEdit, onAddNew, activeLogTaskId } = $props<{
     onViewLogs: (id: string) => void;
     onEdit: (task: TaskDto) => void;
     onAddNew: () => void;
+    activeLogTaskId: string | null;
   }>();
 
   let searchQuery = $state('');
   let statusFilter = $state<'all' | 'running' | 'stopped' | 'crashed'>('all');
 
-  const filteredTasks = derived(tasks, ($tasks) => {
-    return $tasks.filter(task => {
-      const query = searchQuery.toLowerCase();
-      const matchesSearch = !searchQuery || 
-        task.config.description.toLowerCase().includes(query) ||
-        task.config.executable.toLowerCase().includes(query);
-      
-      const matchesStatus = statusFilter === 'all' || task.status === statusFilter;
-      
-      return matchesSearch && matchesStatus;
-    });
-  });
+  const query = $derived(searchQuery.trim().toLowerCase());
+  const filteredTasks = $derived($tasks.filter(task =>
+    (statusFilter === 'all' || task.status === statusFilter) &&
+    (!query || task.config.description.toLowerCase().includes(query) ||
+      task.config.executable.toLowerCase().includes(query))
+  ));
+
+  function clearFilters() {
+    searchQuery = '';
+    statusFilter = 'all';
+  }
 </script>
 
 <section class="task-list">
   <div class="list-header">
     <h2 class="section-title">Tasks</h2>
-    <button class="btn btn-primary" onclick={onAddNew}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-      </svg>
-      New Task
-    </button>
+    {#if $tasks.length}
+      <div class="filters">
+        <div class="search-input">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input
+            type="text"
+            placeholder="Search tasks…"
+            aria-label="Search tasks"
+            bind:value={searchQuery}
+            class="input input-sm"
+          />
+          {#if searchQuery}
+            <button class="btn-icon" onclick={() => searchQuery = ''} title="Clear search" aria-label="Clear search">
+              <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          {/if}
+        </div>
+        <select class="input filter-select" aria-label="Filter by status" bind:value={statusFilter}>
+          <option value="all">All statuses</option>
+          <option value="running">Running</option>
+          <option value="stopped">Stopped</option>
+          <option value="crashed">Crashed</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" onclick={onAddNew}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+        New Task
+      </button>
+    {/if}
   </div>
 
   {#if $tasksLoading && $tasks.length === 0}
@@ -51,15 +76,16 @@
         <line x1="12" y1="16" x2="12.01" y2="16"/>
       </svg>
       <p>Cannot connect to daemon</p>
-      <p class="error-sub">Make sure the daemon is running on the configured port ({$settings.daemon_port})</p>
+      <p class="error-sub">{$tasksError}</p>
     </div>
   {:else if $tasks.length === 0}
     <div class="empty-state">
       <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
         <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 12h6"/><path d="M12 9v6"/>
       </svg>
-      <p>No tasks yet</p>
-      <button class="btn btn-primary" onclick={onAddNew}>Add your first task</button>
+      <h3>No tasks yet</h3>
+      <p>Add an application or script to start monitoring it here.</p>
+      <button class="btn btn-primary" onclick={onAddNew}>New Task</button>
     </div>
   {:else}
     {#if $tasksError}
@@ -68,39 +94,14 @@
       </div>
     {/if}
 
-    <div class="filters">
-      <div class="search-input">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-        </svg>
-        <input
-          type="text"
-          placeholder="Search tasks…"
-          aria-label="Search tasks"
-          bind:value={searchQuery}
-          class="input input-sm"
-        />
-        {#if searchQuery}
-          <button class="btn-icon" onclick={() => searchQuery = ''} title="Clear">
-            <svg width="14" height="14" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-        {/if}
-      </div>
-      <select class="input filter-select" bind:value={statusFilter}>
-        <option value="all">All statuses</option>
-        <option value="running">Running</option>
-        <option value="stopped">Stopped</option>
-        <option value="crashed">Crashed</option>
-      </select>
-    </div>
-
     <div class="cards">
-      {#each $filteredTasks as task (task.config.id)}
-        <TaskCard {task} {onViewLogs} {onEdit} />
+      {#each filteredTasks as task (task.config.id)}
+        <TaskCard {task} logsOpen={activeLogTaskId === task.config.id} {onViewLogs} {onEdit} />
       {/each}
-      {#if $filteredTasks.length === 0}
+      {#if filteredTasks.length === 0}
         <div class="empty-state">
-          <p>No tasks match your search</p>
+          <p>No tasks match these filters.</p>
+          <button class="btn" onclick={clearFilters}>Clear filters</button>
         </div>
       {/if}
     </div>
@@ -118,15 +119,19 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
     margin-bottom: 1rem;
   }
 
+  .list-header .btn {
+    min-height: 36px;
+  }
+
   .section-title {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
   }
 
   .cards {
@@ -136,19 +141,26 @@
 
   .filters {
     display: flex;
-    gap: 0.75rem;
-    margin-bottom: 1rem;
+    flex: 1;
+    min-width: 0;
+    gap: 0.625rem;
     align-items: center;
   }
 
+  @media (max-width: 560px) {
+    .list-header { gap: 0.75rem; }
+    .filters { order: 1; flex-basis: 100%; }
+  }
+
   .search-input {
+    min-width: 0;
     flex: 1;
     position: relative;
     display: flex;
     align-items: center;
   }
 
-  .search-input svg {
+  .search-input > svg {
     position: absolute;
     left: 0.75rem;
     color: var(--text-muted);
@@ -163,7 +175,7 @@
 
   .search-input .btn-icon {
     position: absolute;
-    right: 0.5rem;
+    right: 0.25rem;
     color: var(--text-muted);
   }
 
@@ -191,8 +203,9 @@
     text-align: center;
   }
 
+  .empty-state h3 { color: var(--text-primary); }
   .empty-state.error { color: var(--status-crashed); }
-  .error-sub { font-size: 0.75rem; color: var(--text-muted); }
+  .error-sub { overflow-wrap: anywhere; font-size: 0.75rem; color: var(--text-muted); }
 
   .spinner {
     width: 28px;

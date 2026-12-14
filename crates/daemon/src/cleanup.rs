@@ -6,8 +6,12 @@ use std::time::Duration;
 /// down (no token file, or connection refused before the request was sent).
 pub async fn stop_running_daemon() -> anyhow::Result<bool> {
     let (settings, _) = crate::load_settings().await;
-    let port = settings.daemon_port;
+    stop_daemon_on_port(settings.daemon_port).await
+}
 
+/// The GUI knows which port it connected to. A saved port change only takes
+/// effect when that daemon is restarted.
+pub async fn stop_daemon_on_port(port: u16) -> anyhow::Result<bool> {
     let token_path = crate::data_dir().join("daemon.token");
     let token = match tokio::fs::read_to_string(&token_path).await {
         Ok(t) => {
@@ -257,8 +261,13 @@ pub fn purge_user_data_in(
 /// Stop the running daemon, remove its autostart entry, and optionally purge
 /// all user data.
 pub async fn cleanup(purge: bool) -> anyhow::Result<()> {
+    let (settings, _) = crate::load_settings().await;
+    cleanup_on_port(purge, settings.daemon_port).await
+}
+
+pub async fn cleanup_on_port(purge: bool, port: u16) -> anyhow::Result<()> {
     tracing::info!("Stopping daemon…");
-    match stop_running_daemon().await {
+    match stop_daemon_on_port(port).await {
         Ok(true) => tracing::info!("Daemon stopped"),
         Ok(false) => tracing::info!("Daemon was not running"),
         Err(e) => tracing::warn!("Could not stop daemon: {e}"),

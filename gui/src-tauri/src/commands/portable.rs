@@ -171,16 +171,9 @@ fn publish(handle: &DaemonHandle, conn: DaemonConnection, child: Option<std::pro
 
 /// Move the data and bring the daemon back up on it.
 ///
-/// **The order here is load-bearing.** `stop_running_daemon` takes no arguments:
-/// it re-resolves both the port and the token through `data_dir()` at call time.
-/// Write the marker first and `data_dir()` flips to a directory holding neither
-/// file, so the token read fails, it reports "not running" without ever sending
-/// the shutdown, and the port falls back to the 27015 default. On a default port
-/// that costs a graceful shutdown (a force-kill drops every task's buffered log
-/// lines, since tokio's BufWriter does not flush on drop). On a *custom* port it
-/// is worse and silent: the old daemon keeps running on the old port against the
-/// old data while the new one binds the default port against the new data — two
-/// schedulers and two auto-restart loops writing two diverging `tasks.yaml`.
+/// Stop the connected daemon before flipping the marker. Its shutdown token
+/// is read through data_dir(), which points to the new location after the flip.
+/// Otherwise the old daemon may survive and keep scheduling the old task list.
 ///
 /// So: everything that resolves state implicitly runs *before* the marker flip,
 /// and the flip is the single commit point. Every step before it is either
@@ -223,7 +216,7 @@ fn switch_portable_mode(app: &tauri::AppHandle, enabled: bool) -> Result<DataLoc
 
     // --- 2. Read the port while data_dir() still resolves to the old base. ---
     let (old_settings, _) = tauri::async_runtime::block_on(labalaba_daemon::load_settings());
-    let old_port = old_settings.daemon_port;
+    let old_port = handle.connected_port().unwrap_or(old_settings.daemon_port);
 
     // --- 3. Stop, still under the old data dir. ---
     // `reclaim_port` sends the authenticated shutdown first and only force-kills

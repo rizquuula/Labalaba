@@ -3,8 +3,9 @@
   import { loadTasks } from '$lib/stores/tasks';
   import ConfirmDialog from './ConfirmDialog.svelte';
 
-  let { task, onViewLogs, onEdit } = $props<{
+  let { task, onViewLogs, onEdit, logsOpen } = $props<{
     task: TaskDto;
+    logsOpen: boolean;
     onViewLogs: (id: string) => void;
     onEdit: (task: TaskDto) => void;
   }>();
@@ -16,6 +17,9 @@
   let memUsage = $state<number | null>(null);
 
   const id = $derived(taskId(task));
+  const path = $derived(task.config.executable);
+  const fileStart = $derived(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+  const busy = $derived(loading || task.status === 'starting' || task.status === 'stopping');
   const isRunning = $derived(task.status === 'running' || task.status === 'starting');
 
   async function action(fn: () => Promise<unknown>) {
@@ -80,18 +84,18 @@
   <div class="card-header">
     <div class="task-info">
       <span class={`status-badge status-${task.status}`}>{task.status}</span>
-      <h3 class="task-name">{task.config.description}</h3>
+      <h3 class="task-name" title={task.config.description}>{task.config.description}</h3>
     </div>
     <div class="card-actions">
       <!-- Start / Stop / Restart -->
       {#if isRunning}
-        <button class="btn btn-primary" onclick={() => confirmAction = { type: 'stop' }} disabled={loading}>
+        <button class="btn btn-primary" onclick={() => confirmAction = { type: 'stop' }} disabled={busy}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <rect x="3" y="3" width="18" height="18" rx="2"/>
           </svg>
           Stop
         </button>
-        <button class="btn" onclick={() => confirmAction = { type: 'restart' }} disabled={loading}>
+        <button class="btn" onclick={() => confirmAction = { type: 'restart' }} disabled={busy}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <polyline points="1 4 1 10 7 10"/>
             <path d="M3.51 15a9 9 0 1 0 .49-3.32"/>
@@ -99,25 +103,25 @@
           Restart
         </button>
       {:else}
-        <button class="btn btn-primary" onclick={() => action(() => api.tasks.start(id))} disabled={loading}>
+        <button class="btn btn-primary" onclick={() => action(() => api.tasks.start(id))} disabled={busy}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <polygon points="5 3 19 12 5 21 5 3"/>
           </svg>
           Start
         </button>
       {/if}
-      <button class="btn-icon" title="View Logs" aria-label="View Logs" onclick={() => onViewLogs(id)}>
+      <button class="btn-icon" title={logsOpen ? 'Close logs' : 'View logs'} aria-label="View logs" aria-pressed={logsOpen} onclick={() => onViewLogs(id)}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
         </svg>
       </button>
-      <button class="btn-icon" title="Edit" aria-label="Edit task" onclick={() => onEdit(task)}>
+      <button class="btn-icon" title="Edit" aria-label="Edit task" disabled={busy} onclick={() => onEdit(task)}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
           <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
         </svg>
       </button>
-      <button class="btn-icon btn-danger" title="Delete" aria-label="Delete task" onclick={() => confirmAction = { type: 'delete' }}>
+      <button class="btn-icon btn-danger" title="Delete" aria-label="Delete task" disabled={busy} onclick={() => confirmAction = { type: 'delete' }}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <polyline points="3 6 5 6 21 6"/>
           <path d="M19 6l-1 14H6L5 6"/>
@@ -130,9 +134,7 @@
 
   <!-- Details row -->
   <div class="card-meta">
-    <span class="meta-item" title={task.config.executable}>
-      <code>{task.config.executable}</code>
-    </span>
+    <code class="task-path" title={path}><span>{path.slice(0, fileStart)}</span><span>{path.slice(fileStart)}</span></code>
     {#if task.pid}
       <span class="meta-item">PID <strong>{task.pid}</strong></span>
     {/if}
@@ -175,6 +177,7 @@
 <style>
   .task-card {
     margin-bottom: 0.75rem;
+    box-shadow: var(--shadow-card);
     transition: border-color 0.2s;
   }
 
@@ -190,26 +193,40 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
-    flex-wrap: wrap;
+    gap: 0.75rem;
   }
 
   .task-info {
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 0.625rem;
   }
 
   .task-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 0.9375rem;
     font-weight: 600;
     color: var(--text-primary);
   }
 
   .card-actions {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: 0.25rem;
+  }
+
+  .card-actions [aria-pressed="true"] {
+    background: var(--accent-glow);
+    color: var(--accent);
+  }
+
+  @media (max-width: 630px) {
+    .card-header { align-items: stretch; flex-direction: column; }
+    .card-actions { flex-wrap: wrap; }
   }
 
   .card-meta {
@@ -220,21 +237,35 @@
     flex-wrap: wrap;
   }
 
+  @media (max-width: 630px) {
+    .card-meta { gap: 0.375rem 0.625rem; }
+    .card-meta .task-path { flex-basis: 100%; }
+  }
+
   .meta-item {
     font-size: 0.75rem;
     color: var(--text-secondary);
   }
 
-  .meta-item code {
-    font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
-    font-size: 0.75rem;
+  .task-path {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 14rem;
+    font: 0.75rem/1.5 'Cascadia Code', 'Fira Code', Consolas, monospace;
     color: var(--text-secondary);
-    max-width: 260px;
+  }
+
+  .task-path span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    display: inline-block;
-    vertical-align: bottom;
+  }
+
+  .task-path span:last-child {
+    flex-shrink: 0;
+    max-width: 100%;
+    color: var(--text-primary);
   }
 
   .meta-tag {
@@ -255,6 +286,7 @@
   }
 
   .card-error {
+    overflow-wrap: anywhere;
     margin-top: 0.5rem;
     font-size: 0.75rem;
     color: var(--status-crashed);

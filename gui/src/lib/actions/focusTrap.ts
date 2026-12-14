@@ -32,7 +32,7 @@ export const focusTrap: Action<HTMLElement, FocusTrapParams | undefined> = (node
 
 	const focusFirst = () => {
 		const items = focusable();
-		(items[0] ?? node).focus();
+		(items.find(el => el.hasAttribute('data-initial-focus')) ?? items[0] ?? node).focus();
 	};
 
 	const handleKeydown = (event: KeyboardEvent) => {

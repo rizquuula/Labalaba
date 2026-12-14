@@ -106,14 +106,16 @@
        remounting is the cheapest correct teardown. -->
   {#key $connectionEpoch}
     <main class="main-content">
-      <TaskList onViewLogs={openLogs} onEdit={openEditForm} onAddNew={openAddForm} />
+      <TaskList {activeLogTaskId} onViewLogs={openLogs} onEdit={openEditForm} onAddNew={openAddForm} />
 
       {#if activeLogTask}
-        <LogViewer
-          taskId={activeLogTask.config.id}
-          taskName={activeLogTask.config.description}
-          onClose={closeLogs}
-        />
+        {#key activeLogTask.config.id}
+          <LogViewer
+            taskId={activeLogTask.config.id}
+            taskName={activeLogTask.config.description}
+            onClose={closeLogs}
+          />
+        {/key}
       {/if}
     </main>
   {/key}

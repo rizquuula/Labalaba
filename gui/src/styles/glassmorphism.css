@@ -39,6 +39,8 @@
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-height: 32px;
   gap: 0.375rem;
   padding: 0.375rem 0.875rem;
   border-radius: var(--radius-sm);
@@ -90,6 +92,8 @@
   line-height: 1;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-height: 32px;
 }
 
 .btn-icon:hover {
@@ -107,6 +111,7 @@
 /* ===== Status badges ===== */
 
 .status-badge {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
@@ -266,7 +271,7 @@ label {
   max-height: 88vh;
   overflow-y: auto;
   border-radius: var(--radius-lg);
-  padding: var(--space-xl);
+  padding: clamp(1rem, 4vw, var(--space-xl));
 }
 
 /* ===== Scrollbar ===== */
@@ -274,7 +279,7 @@ label {
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: var(--border-subtle);
+  background: color-mix(in srgb, var(--text-secondary) 40%, transparent);
   border-radius: 5px;
   min-height: 40px;
 }

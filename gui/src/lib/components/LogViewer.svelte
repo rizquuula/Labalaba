@@ -181,7 +181,7 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
       </svg>
-      <span>{taskName}</span>
+      <span title={taskName}>{taskName}</span>
     </div>
     <div class="log-actions">
       <label class="autoscroll-toggle">
@@ -247,6 +247,7 @@
   }
 
   .log-title {
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 0.375rem;
@@ -255,13 +256,21 @@
     color: var(--text-secondary);
   }
 
+  .log-title span {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+
   .log-actions {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: 0.5rem;
   }
 
   .autoscroll-toggle {
+    margin: 0;
     display: flex;
     align-items: center;
     gap: 0.3rem;

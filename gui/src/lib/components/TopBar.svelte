@@ -83,7 +83,8 @@
     align-items: center;
     gap: 1.5rem;
     padding: 0 1.25rem;
-    height: 52px;
+    min-height: 52px;
+    flex-shrink: 0;
     border-radius: 0;
     border-left: none;
     border-right: none;
@@ -131,8 +132,20 @@
     min-width: 0;
   }
 
-  @media (max-width: 560px) {
-    .stat-label { display: none; }
+  @media (max-width: 710px) {
+    .topbar {
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding-block: 0.625rem;
+    }
+    .stats-row { order: 1; flex-basis: 100%; flex-wrap: wrap; gap: 0.5rem; }
+    .divider { display: none; }
+  }
+
+  @media (max-width: 420px) {
+    .stats-row { justify-content: space-between; }
+    .stat:last-child { display: none; }
   }
 
   .stat {

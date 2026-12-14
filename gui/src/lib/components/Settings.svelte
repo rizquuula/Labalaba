@@ -267,7 +267,7 @@
         <div class="setting-row">
           <div class="setting-label-group">
             <p class="setting-name" id="label-daemon-port">Daemon Port</p>
-            <p class="setting-desc">Port used by the background daemon</p>
+            <p class="setting-desc">Restart the daemon to apply a port change.</p>
           </div>
           <input class="input input-sm" id="setting-daemon-port" type="number" min="1024" max="65535"
             aria-labelledby="label-daemon-port"

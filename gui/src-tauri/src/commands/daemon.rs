@@ -11,11 +11,15 @@ pub struct DaemonConnection {
     pub base_url: String,
     pub ws_url: String,
     pub token: String,
+    #[serde(skip)]
+    port: u16,
 }
 
 pub struct DaemonHandle {
     pub connection: Mutex<Option<DaemonConnection>>,
     pub child: Mutex<Option<std::process::Child>>,
+    /// Serializes automatic and manual startup attempts.
+    starting: Mutex<()>,
     /// Why the last connection attempt failed, if it did. Lets
     /// `get_daemon_connection` report the real reason instead of timing out on a
     /// connect that already gave up.
@@ -31,9 +35,20 @@ impl Default for DaemonHandle {
         Self {
             connection: Mutex::new(None),
             child: Mutex::new(None),
+            starting: Mutex::new(()),
             error: Mutex::new(None),
             switching: AtomicBool::new(false),
         }
+    }
+}
+
+impl DaemonHandle {
+    pub(crate) fn connected_port(&self) -> Option<u16> {
+        self.connection
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|conn| conn.port)
     }
 }
 
@@ -47,20 +62,9 @@ impl Default for DaemonHandle {
 /// timeout and hangs every later launch until we pump messages again.
 pub fn connect_in_background(app: tauri::AppHandle) {
     std::thread::spawn(move || {
-        let result = start_or_connect_daemon();
         let state = app.state::<DaemonHandle>();
-        match result {
-            Ok((conn, child)) => {
-                *state.connection.lock().unwrap() = Some(conn);
-                *state.child.lock().unwrap() = child;
-                *state.error.lock().unwrap() = None;
-            }
-            Err(e) => {
-                // Release builds set windows_subsystem = "windows", so this
-                // reaches no console — the error is surfaced through the handle.
-                eprintln!("Failed to connect to daemon: {e}");
-                *state.error.lock().unwrap() = Some(e.to_string());
-            }
+        if let Err(e) = start_daemon_if_needed(&state, start_or_connect_daemon) {
+            eprintln!("Failed to connect to daemon: {e}");
         }
     });
 }
@@ -73,37 +77,73 @@ pub struct DaemonStatus {
 }
 
 #[tauri::command]
-pub fn daemon_status() -> DaemonStatus {
-    let (settings, _) = tauri::async_runtime::block_on(labalaba_daemon::load_settings());
-    let port = settings.daemon_port;
-    let running = is_listening(port);
-    let autostart = crate::commands::service::is_autostart_installed();
-    DaemonStatus { running, port, autostart }
+pub async fn daemon_status(state: tauri::State<'_, DaemonHandle>) -> Result<DaemonStatus, String> {
+    let connected_port = state.connected_port();
+    let (running_port, autostart) = tauri::async_runtime::spawn_blocking(move || {
+        (
+            connected_port.filter(|port| is_listening(*port)),
+            crate::commands::service::is_autostart_installed(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let port = match running_port {
+        Some(port) => port,
+        None => labalaba_daemon::load_settings().await.0.daemon_port,
+    };
+    Ok(DaemonStatus {
+        running: running_port.is_some(),
+        port,
+        autostart,
+    })
 }
 
 #[tauri::command]
-pub fn start_daemon(state: tauri::State<'_, DaemonHandle>) -> Result<(), String> {
-    let (conn, child) = start_or_connect_daemon().map_err(|e| {
+pub async fn start_daemon(app: tauri::AppHandle) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let state = app.state::<DaemonHandle>();
+        let _ = tx.send(start_daemon_if_needed(&state, start_or_connect_daemon));
+    });
+    rx.await
+        .map_err(|_| "daemon startup failed unexpectedly".to_string())?
+}
+
+fn start_daemon_if_needed(
+    state: &DaemonHandle,
+    connect: impl FnOnce() -> anyhow::Result<(DaemonConnection, Option<std::process::Child>)>,
+) -> Result<(), String> {
+    let _startup = state.starting.lock().unwrap();
+    // Saved settings may specify a different port. Keep the current daemon
+    // until it has stopped so two daemons never write to the same data.
+    if state.connected_port().is_some_and(is_listening) {
+        return Ok(());
+    }
+
+    *state.connection.lock().unwrap() = None;
+    *state.error.lock().unwrap() = None;
+    let (conn, child) = connect().map_err(|e| {
         let msg = e.to_string();
         *state.error.lock().unwrap() = Some(msg.clone());
         msg
     })?;
-    *state.connection.lock().unwrap() = Some(conn);
-    *state.error.lock().unwrap() = None;
     let mut guard = state.child.lock().unwrap();
-    if let Some(mut old) = guard.take() {
-        // Reap it if it has already exited. Not killed: either `reclaim_port`
-        // just stopped it, or `start_or_connect_daemon` reused it and it is the
-        // daemon we are now connected to.
+    if let Some(mut old) = std::mem::replace(&mut *guard, child) {
         let _ = old.try_wait();
     }
-    *guard = child;
+    *state.connection.lock().unwrap() = Some(conn);
     Ok(())
 }
 
 #[tauri::command]
 pub fn cleanup_daemon(state: tauri::State<'_, DaemonHandle>, purge: bool) -> Result<(), String> {
-    let res = tauri::async_runtime::block_on(labalaba_daemon::cleanup(purge)).map_err(|e| e.to_string());
+    let res = tauri::async_runtime::block_on(async {
+        match state.connected_port() {
+            Some(port) => labalaba_daemon::cleanup::cleanup_on_port(purge, port).await,
+            None => labalaba_daemon::cleanup(purge).await,
+        }
+    }).map_err(|e| e.to_string());
     // The daemon has been told to stop; drop our stale child handle so the Exit
     // handler doesn't later try to kill a dead pid.
     if let Some(mut old) = state.child.lock().unwrap().take() { let _ = old.try_wait(); }
@@ -146,7 +186,7 @@ pub fn prepare_for_update(state: tauri::State<'_, DaemonHandle>) -> Result<(), S
     }
 
     let (settings, _) = tauri::async_runtime::block_on(labalaba_daemon::load_settings());
-    let port = settings.daemon_port;
+    let port = state.connected_port().unwrap_or(settings.daemon_port);
 
     reclaim_port(port);
 
@@ -239,7 +279,7 @@ pub(crate) fn is_listening(port: u16) -> bool {
 /// daemon process by image name. Never errors — if a *foreign* process keeps
 /// the port, the subsequent spawn fails loudly instead of hanging the UI.
 pub(crate) fn reclaim_port(port: u16) {
-    let _ = tauri::async_runtime::block_on(labalaba_daemon::stop_running_daemon());
+    let _ = tauri::async_runtime::block_on(labalaba_daemon::cleanup::stop_daemon_on_port(port));
 
     if is_listening(port) {
         force_kill_daemon();
@@ -422,7 +462,15 @@ pub fn start_or_connect_daemon() -> anyhow::Result<(DaemonConnection, Option<std
         }
     })?;
 
-    Ok((DaemonConnection { base_url, ws_url, token }, child))
+    Ok((
+        DaemonConnection {
+            base_url,
+            ws_url,
+            token,
+            port,
+        },
+        child,
+    ))
 }
 
 fn read_token_with_retry(path: &std::path::Path) -> anyhow::Result<String> {
@@ -436,4 +484,29 @@ fn read_token_with_retry(path: &std::path::Path) -> anyhow::Result<String> {
         std::thread::sleep(Duration::from_millis(100));
     }
     anyhow::bail!("failed to read daemon token from {}", path.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_keeps_the_current_daemon_while_its_port_is_listening() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let state = DaemonHandle::default();
+        *state.connection.lock().unwrap() = Some(DaemonConnection {
+            base_url: format!("http://127.0.0.1:{port}"),
+            ws_url: format!("ws://127.0.0.1:{port}"),
+            token: "current-token".into(),
+            port,
+        });
+
+        start_daemon_if_needed(&state, || panic!("started another daemon")).unwrap();
+
+        assert_eq!(state.connected_port(), Some(port));
+        let connection = state.connection.lock().unwrap();
+        assert_eq!(connection.as_ref().unwrap().token, "current-token");
+        assert!(state.child.lock().unwrap().is_none());
+    }
 }

@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { focusTrap } from '$lib/actions/focusTrap';
   import { portal } from '$lib/actions/portal';
   import { open } from '@tauri-apps/plugin-dialog';
   import { api, type TaskDto, type TaskRequest, taskId } from '$lib/api/client';
+  import { cleanPath, dirname, formatArguments, parseArguments } from '$lib/taskCommand';
   import { loadTasks } from '$lib/stores/tasks';
 
   let { task, onClose } = $props<{
@@ -15,19 +16,16 @@
 
   let name = $state(untrack(() => task?.config.description ?? ''));
   let executable = $state(untrack(() => task?.config.executable ?? ''));
-  let argsRaw = $state(untrack(() => (task?.config.arguments ?? []).join(' ')));
+  let argsRaw = $state(untrack(() => formatArguments(task?.config.arguments ?? [])));
   let workingDir = $state(untrack(() => task?.config.working_directory ?? ''));
   let runAsAdmin = $state(untrack(() => task?.config.run_as_admin ?? false));
   let autoRestart = $state(untrack(() => task?.config.auto_restart ?? false));
   let cronExpr = $state(untrack(() => task?.config.schedule?.cron ?? ''));
   let startupDelay = $state(untrack(() => task?.config.startup_delay_ms ?? 0));
-  let envRaw = $state(
-    untrack(() =>
-      Object.entries(task?.config.environment ?? {})
-        .map(([k, v]) => `${k}=${v}`)
-        .join('\n')
-    )
-  );
+  const initialEnv = untrack(() => Object.entries(task?.config.environment ?? {})
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n'));
+  let envRaw = $state(initialEnv);
 
   const runnerPresets = ['python', 'pythonw', 'uv run', 'pipenv run python', 'poetry run python'];
   let runnerPrefix = $state(untrack(() => {
@@ -43,7 +41,7 @@
   // A .py/.pyw executable is launched through a Python runner (runner_prefix);
   // anything else runs directly. Derived from the path so it tracks whichever
   // file was browsed or typed — no manual Binary/Python toggle needed.
-  const isPython = $derived(/\.pyw?$/i.test(executable.trim()));
+  const isPython = $derived(/\.pyw?$/i.test(cleanPath(executable)));
 
   // Whether the working directory is still just "wherever the executable lives"
   // rather than something the user chose. While it is, changing the executable
@@ -83,7 +81,7 @@
     for (const line of raw.split('\n')) {
       const eq = line.indexOf('=');
       if (eq > 0) {
-        env[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+        env[line.slice(0, eq).trim()] = line.slice(eq + 1);
       }
     }
     return env;
@@ -96,20 +94,11 @@
     return 'linux';
   }
 
-  // The directory part of a path, keeping the caller's own separators: we index
-  // into a slash-normalised copy but slice the original, and both have the same
-  // length so the index is valid for either.
-  function dirname(p: string): string {
-    const trimmed = p.trim();
-    const slash = trimmed.replace(/\\/g, '/').lastIndexOf('/');
-    return slash >= 0 ? trimmed.slice(0, slash) : '';
-  }
-
   // Compare two paths for "means the same place": separators are interchangeable
   // on Windows and its filesystem is case-insensitive, so C:\App and c:/app must
   // count as equal or the working directory would look user-edited when it isn't.
   function samePath(a: string, b: string): boolean {
-    const norm = (s: string) => s.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    const norm = (s: string) => cleanPath(s).replace(/\\/g, '/').replace(/\/+$/, '');
     const na = norm(a);
     const nb = norm(b);
     return detectOs() === 'windows' ? na.toLowerCase() === nb.toLowerCase() : na === nb;
@@ -138,6 +127,15 @@
       default:
         // macOS / Linux: no filter so extension-less binaries remain selectable.
         return undefined;
+    }
+  }
+
+  async function browse(pick: () => Promise<void>) {
+    error = null;
+    try {
+      await pick();
+    } catch (e) {
+      error = String(e);
     }
   }
 
@@ -173,10 +171,11 @@
       if (interpreter) {
         executable = interpreter;
         workingDir = dir;
-        argsRaw =
-          kind === 'ps1' ? `-ExecutionPolicy Bypass -File ${fileName}`
-          : kind === 'bat' ? `/c ${fileName}`
-          : fileName;
+        argsRaw = formatArguments(
+          kind === 'ps1' ? ['-ExecutionPolicy', 'Bypass', '-File', fileName]
+          : kind === 'bat' ? ['/c', fileName]
+          : [fileName]
+        );
         // The working dir belongs to the *script*, not to the interpreter we
         // just put in `executable`, and the args above name the script relative
         // to it. Unlink so a later executable change can't move it out from
@@ -203,33 +202,46 @@
     }
   }
 
+  async function showFieldError(id: string, message: string) {
+    activeTab = 'basic';
+    error = message;
+    await tick();
+    document.getElementById(id)?.focus();
+  }
+
   async function handleSubmit(e: Event) {
     e.preventDefault();
-    if (!name.trim()) {
-      error = 'Task name is required';
-      return;
-    }
-    if (!executable.trim()) {
-      error = 'Executable path is required';
-      return;
+    if (saving) return;
+    if (!name.trim()) return showFieldError('task-name', 'Enter a task name.');
+    const path = cleanPath(executable);
+    if (!path) return showFieldError('task-exe', 'Enter an executable or script path.');
+
+    let args: string[];
+    try {
+      args = parseArguments(argsRaw);
+    } catch (e) {
+      return showFieldError('task-args', e instanceof Error ? e.message : String(e));
     }
 
-    // Handle runner prefix for Python scripts
+    // Keep custom wrappers configured outside the form on unrelated edits.
     const finalRunnerPrefix = isPython
-      ? (runnerPrefix === 'custom' ? customRunner : runnerPrefix)
-      : undefined;
+      ? (runnerPrefix === 'custom' ? customRunner.trim() : runnerPrefix)
+      : path === task?.config.executable ? task.config.runner_prefix : undefined;
+    if (isPython && !finalRunnerPrefix) {
+      return showFieldError('custom-runner', 'Enter a Python runner command.');
+    }
 
     const req: TaskRequest = {
       description: name.trim(),
-      executable: executable.trim(),
-      arguments: argsRaw.trim() ? argsRaw.trim().split(/\s+/) : [],
-      working_directory: workingDir.trim() || undefined,
-      environment: parseEnv(envRaw),
+      executable: path,
+      arguments: args,
+      working_directory: cleanPath(workingDir) || undefined,
+      environment: task && envRaw === initialEnv ? task.config.environment : parseEnv(envRaw),
       run_as_admin: runAsAdmin,
       auto_restart: autoRestart,
       schedule: cronExpr.trim() ? { cron: cronExpr.trim() } : undefined,
-      startup_delay_ms: startupDelay,
-      depends_on: [],
+      startup_delay_ms: startupDelay ?? 0,
+      depends_on: task?.config.depends_on ?? [],
       runner_prefix: finalRunnerPrefix,
     };
 
@@ -251,7 +263,7 @@
   }
 </script>
 
-<div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby={modalHeadingId} use:focusTrap={{ onClose }} use:portal>
+<div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby={modalHeadingId} use:focusTrap={{ onClose: () => { if (!saving) onClose(); } }} use:portal>
   <div class="modal glass-strong">
     <div class="modal-header">
       <h2 id={modalHeadingId}>{isEdit ? 'Edit Task' : 'New Task'}</h2>
@@ -295,18 +307,18 @@
       {#if activeTab === 'basic'}
         <div id="tabpanel-basic" role="tabpanel" aria-labelledby="tab-basic" tabindex="0">
           <div class="form-group full">
-            <label for="task-name">Description *</label>
-            <input id="task-name" class="input" type="text" bind:value={name}
+            <label for="task-name">Task name *</label>
+            <input id="task-name" data-initial-focus class="input" type="text" bind:value={name}
               placeholder="My Application" required />
           </div>
 
           <div class="form-group full">
-            <label for="task-exe">Executable / Script Path *</label>
+            <label for="task-exe">Executable or script path *</label>
             <div class="input-row">
               <input id="task-exe" class="input" type="text" bind:value={executable}
                 oninput={(e) => syncWorkingDir(e.currentTarget.value)}
                 placeholder="Pick a binary, .py, .sh, .ps1, .bat…" required />
-              <button type="button" class="btn btn-secondary" onclick={pickExecutable}>
+              <button type="button" class="btn btn-secondary" onclick={() => browse(pickExecutable)}>
                 Browse
               </button>
             </div>
@@ -337,7 +349,8 @@
           <div class="form-group full">
             <label for="task-args">Arguments</label>
             <input id="task-args" class="input" type="text" bind:value={argsRaw}
-              placeholder="--port 8080 --config config.yaml" />
+              placeholder="--port 8080 --config config.yaml" aria-describedby="args-hint" />
+            <small id="args-hint" class="form-hint">Use double quotes for values with spaces, such as "My Folder".</small>
           </div>
         </div>
       {:else}
@@ -349,7 +362,7 @@
                 <input id="task-wd" class="input" type="text" bind:value={workingDir}
                   oninput={(e) => relinkWorkingDir(e.currentTarget.value)}
                   placeholder="C:\path\to\workdir" />
-                <button type="button" class="btn btn-secondary" onclick={pickWorkingDir}>
+                <button type="button" class="btn btn-secondary" onclick={() => browse(pickWorkingDir)}>
                   Browse
                 </button>
               </div>
@@ -358,8 +371,8 @@
             <div class="form-group full">
               <label for="task-env">Environment Variables <span class="label-hint">(KEY=VALUE per line)</span></label>
               <textarea id="task-env" class="input textarea" rows="3" bind:value={envRaw}
-                placeholder="NODE_ENV=production&#10;PORT=8080"></textarea>
-              <small class="form-hint">One KEY=VALUE per line; values may contain =; lines without = are ignored</small>
+                placeholder={'NODE_ENV=production\nPORT=8080'}></textarea>
+              <small class="form-hint">Values can include =. Lines without = are ignored.</small>
             </div>
 
             <div class="form-group">
@@ -377,17 +390,17 @@
 
             <div class="toggles">
               <div class="toggle-label">
-                <span>Run as Admin</span>
+                <label for="runAsAdmin">Run as Admin</label>
                 <label class="toggle">
-                  <input type="checkbox" bind:checked={runAsAdmin} />
+                  <input id="runAsAdmin" type="checkbox" bind:checked={runAsAdmin} />
                   <span class="toggle-track"></span>
                 </label>
               </div>
 
               <div class="toggle-label">
-                <span>Auto-restart on crash</span>
+                <label for="autoRestart">Auto-restart on crash</label>
                 <label class="toggle">
-                  <input type="checkbox" bind:checked={autoRestart} />
+                  <input id="autoRestart" type="checkbox" bind:checked={autoRestart} />
                   <span class="toggle-track"></span>
                 </label>
               </div>
@@ -397,7 +410,7 @@
       {/if}
 
       {#if error}
-        <p class="form-error">{error}</p>
+        <p class="form-error" role="alert">{error}</p>
       {/if}
 
       <div class="modal-footer">
@@ -411,6 +424,18 @@
 </div>
 
 <style>
+  .modal, form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  [role="tabpanel"] {
+    overflow-y: auto;
+    padding: 4px 6px;
+    margin: -4px -6px 0;
+  }
+
   .modal-header {
     display: flex;
     align-items: center;
@@ -454,7 +479,7 @@
 
   .form-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 1rem;
   }
 
@@ -472,7 +497,7 @@
     flex-wrap: wrap;
   }
 
-  .input-row .input { flex: 1; }
+  .input-row .input { flex: 1; min-width: 0; }
 
   .textarea {
     resize: vertical;
@@ -495,7 +520,8 @@
   .toggles {
     grid-column: 1 / -1;
     display: flex;
-    gap: 1.5rem;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
     margin-bottom: 1rem;
   }
 
@@ -508,16 +534,26 @@
     color: var(--text-primary);
   }
 
+  .toggle-label label {
+    margin: 0;
+    color: inherit;
+    cursor: pointer;
+  }
+
   .modal-footer {
+    flex-wrap: wrap;
     display: flex;
     justify-content: flex-end;
     gap: 0.5rem;
-    margin-top: 1.25rem;
+    margin-top: 0.5rem;
     padding-top: 1rem;
     border-top: 1px solid var(--border-subtle);
   }
 
   .form-error {
+    overflow-wrap: anywhere;
+    max-height: 20vh;
+    overflow-y: auto;
     margin-top: 0.5rem;
     font-size: 0.8125rem;
     color: var(--status-crashed);

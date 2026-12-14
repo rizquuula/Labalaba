@@ -12,19 +12,31 @@ export const stats = derived(tasks, ($tasks): TaskStats => ({
   crashed: $tasks.filter(t => t.status === 'crashed').length,
 }));
 
+// Keep a slow response from an earlier poll (or daemon) from overwriting a
+// newer result. Explicit refreshes take precedence over background polling.
+let latestRequest = 0;
+let pending = false;
+
 export async function loadTasks(silent = false) {
+  if (silent && pending) return;
+  const request = ++latestRequest;
+  pending = true;
   if (!silent) {
     tasksLoading.set(true);
     tasksError.set(null);
   }
   try {
     const list = await api.tasks.list();
+    if (request !== latestRequest) return;
     tasks.set(list);
-    if (!silent) tasksError.set(null);
+    tasksError.set(null);
   } catch (e) {
-    tasksError.set(String(e));
+    if (request === latestRequest) tasksError.set(String(e));
   } finally {
-    if (!silent) tasksLoading.set(false);
+    if (request === latestRequest) {
+      pending = false;
+      tasksLoading.set(false);
+    }
   }
 }
 

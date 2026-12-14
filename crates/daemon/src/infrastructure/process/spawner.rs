@@ -17,7 +17,7 @@ pub struct OsProcessSpawner;
 ///
 /// A `runner_prefix` wraps the executable: `"uv run"` on `app.py` yields
 /// `uv ["run", "app.py", ..original args]`.
-fn resolve_command(task: &Task) -> (String, Vec<String>) {
+pub(super) fn resolve_command(task: &Task) -> (String, Vec<String>) {
     let Some(ref runner) = task.runner_prefix else {
         return (task.executable.clone(), task.arguments.clone());
     };

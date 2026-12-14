@@ -1,8 +1,8 @@
 use tokio::process::Child as TokioChild;
 
 /// Yields the exit code of a spawned process, abstracting over the two spawn
-/// backends: a PTY-backed child (blocking `wait`, bridged via `spawn_blocking`)
-/// and a plain tokio child (used for the Windows elevated / no-capture path).
+/// backends: a PTY-backed child with a blocking wait
+/// and a plain Tokio child on Windows.
 pub enum ProcessWaiter {
     /// A child spawned on a pseudo-terminal. `portable_pty::Child::wait` is
     /// blocking, so it is run on a blocking thread.
@@ -16,12 +16,15 @@ impl ProcessWaiter {
     /// not be determined, e.g. terminated by a signal).
     pub async fn wait(self) -> Option<i32> {
         match self {
-            ProcessWaiter::Pty(mut child) => tokio::task::spawn_blocking(move || {
-                child.wait().ok().map(|status| status.exit_code() as i32)
-            })
-            .await
-            .ok()
-            .flatten(),
+            ProcessWaiter::Pty(mut child) => {
+                // Tokio waits for spawn_blocking jobs during runtime shutdown.
+                // A managed process can outlive the daemon during an upgrade.
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(child.wait().ok().map(|status| status.exit_code() as i32));
+                });
+                rx.await.ok().flatten()
+            }
             ProcessWaiter::Tokio(mut child) => child.wait().await.ok().and_then(|s| s.code()),
         }
     }

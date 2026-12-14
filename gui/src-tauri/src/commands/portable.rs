@@ -10,9 +10,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::commands::daemon::{
-    is_listening, reclaim_port, start_or_connect_daemon, DaemonConnection, DaemonHandle,
-};
+use crate::commands::daemon::{start_or_connect_daemon, stop_daemon, DaemonConnection, DaemonHandle};
 use tauri::Manager;
 
 const MARKER_CONTENTS: &str = "\
@@ -216,20 +214,14 @@ fn switch_portable_mode(app: &tauri::AppHandle, enabled: bool) -> Result<DataLoc
 
     // --- 2. Read the port while data_dir() still resolves to the old base. ---
     let (old_settings, _) = tauri::async_runtime::block_on(labalaba_daemon::load_settings());
-    let old_port = handle.connected_port().unwrap_or(old_settings.daemon_port);
+    let old_port = handle.connected_port().unwrap_or_else(|| {
+        tauri::async_runtime::block_on(labalaba_daemon::connection_port())
+    });
 
     // --- 3. Stop, still under the old data dir. ---
-    // `reclaim_port` sends the authenticated shutdown first and only force-kills
-    // if that fails, so the log writers get their chance to flush.
-    reclaim_port(old_port);
+    stop_daemon(old_port).map_err(|err| err.to_string())?;
     if let Some(mut old) = handle.child.lock().unwrap().take() {
         let _ = old.try_wait();
-    }
-    if is_listening(old_port) {
-        return Err(format!(
-            "could not stop the daemon on port {old_port}, so the data location is unchanged. \
-             Stop it and try again."
-        ));
     }
 
     // --- 4. Copy. Both bases are explicit paths; nothing here reads data_dir(). ---

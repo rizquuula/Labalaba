@@ -1,8 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use anyhow::{bail, ensure, Context};
 use labalaba_daemon::infrastructure::net::{probe_port, PortState};
 use tauri::Manager;
 
@@ -55,8 +57,8 @@ impl DaemonHandle {
 /// Connect to (or start) the daemon and publish the result into the managed
 /// [`DaemonHandle`].
 ///
-/// Runs off the main thread: `start_or_connect_daemon` can take ~20s in the bad
-/// cases (reclaiming a port, waiting for a spawn), and Tauri's `setup` hook runs
+/// Runs off the main thread: `start_or_connect_daemon` waits for shutdown or
+/// startup when the daemon needs replacing, and Tauri's `setup` hook runs
 /// before the event loop starts — blocking there leaves an unpainted window and
 /// wedges `tauri_plugin_single_instance`, whose Windows `SendMessageW` has no
 /// timeout and hangs every later launch until we pump messages again.
@@ -164,11 +166,46 @@ fn autostart_marker_path() -> PathBuf {
 /// time it therefore still holds an open handle on the very file the installer
 /// wants to replace — on Windows that lock makes the install fail outright.
 ///
-/// Call this only *after* the update has been downloaded and its signature
-/// verified. Stopping the daemon kills the user's running tasks, so doing it
-/// for an update that then fails to download would be a pointless outage.
+/// Call this after the update has been downloaded and its signature verified.
+/// Graceful shutdown leaves managed tasks running for the next daemon to adopt.
 #[tauri::command]
-pub fn prepare_for_update(state: tauri::State<'_, DaemonHandle>) -> Result<(), String> {
+pub async fn prepare_for_update(app: tauri::AppHandle) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let state = app.state::<DaemonHandle>();
+        let _startup = state.starting.lock().unwrap();
+        let _ = tx.send(stop_for_update(&state).map_err(|err| err.to_string()));
+    });
+    rx.await
+        .map_err(|_| "daemon update preparation failed unexpectedly".to_string())?
+}
+
+fn stop_for_update(state: &DaemonHandle) -> anyhow::Result<()> {
+    let active_port = state
+        .connected_port()
+        .unwrap_or_else(|| tauri::async_runtime::block_on(labalaba_daemon::connection_port()));
+    let configured_port = tauri::async_runtime::block_on(labalaba_daemon::load_settings())
+        .0
+        .daemon_port;
+    stop_daemon_for_replacement(active_port, configured_port)?;
+
+    // The listener can close before a GUI-started process exits and releases
+    // the executable. Keep the handle if it still needs time to shut down.
+    let mut child = state.child.lock().unwrap();
+    if let Some(running) = child.as_mut() {
+        let deadline = Instant::now() + SHUTDOWN_WAIT;
+        while running.try_wait()?.is_none() {
+            ensure!(
+                Instant::now() < deadline,
+                "The Labalaba daemon is still shutting down. Wait for it to exit and try again."
+            );
+            std::thread::sleep(CONNECT_POLL);
+        }
+        *child = None;
+    }
+    drop(child);
+    *state.connection.lock().unwrap() = None;
+
     // The Windows installer runs `labalaba-daemon.exe cleanup` from the NSIS
     // pre-uninstall hook, and cleanup removes the autostart entry as well as
     // stopping the daemon. Record the current state so the next launch can put
@@ -183,25 +220,6 @@ pub fn prepare_for_update(state: tauri::State<'_, DaemonHandle>) -> Result<(), S
         }
     } else {
         let _ = std::fs::remove_file(&marker);
-    }
-
-    let (settings, _) = tauri::async_runtime::block_on(labalaba_daemon::load_settings());
-    let port = state.connected_port().unwrap_or(settings.daemon_port);
-
-    reclaim_port(port);
-
-    // We told the daemon to die; drop our child handle so the Exit handler
-    // doesn't later try to kill a pid that's already gone.
-    if let Some(mut old) = state.child.lock().unwrap().take() {
-        let _ = old.try_wait();
-    }
-
-    // Report rather than let the installer fail with an opaque "file in use".
-    if is_listening(port) {
-        return Err(format!(
-            "the daemon is still listening on port {port}; the installer would fail to \
-             replace labalaba-daemon — stop it manually and try again"
-        ));
     }
 
     Ok(())
@@ -231,11 +249,12 @@ pub(crate) fn restore_autostart_after_update() {
     }
 }
 
-/// How long the frontend's first call waits for the background connect. Must
-/// exceed the worst case inside `start_or_connect_daemon` (~20s: health probe,
-/// port reclaim, spawn readiness, token read).
+/// Give the background worker time to report a concrete startup error.
 const CONNECT_WAIT: Duration = Duration::from_secs(30);
+const STARTUP_WAIT: Duration = Duration::from_secs(25);
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 const CONNECT_POLL: Duration = Duration::from_millis(100);
+const BUNDLED_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Await the connection established by [`connect_in_background`].
 ///
@@ -245,7 +264,7 @@ const CONNECT_POLL: Duration = Duration::from_millis(100);
 pub async fn get_daemon_connection(
     state: tauri::State<'_, DaemonHandle>,
 ) -> Result<DaemonConnection, String> {
-    let deadline = std::time::Instant::now() + CONNECT_WAIT;
+    let deadline = Instant::now() + CONNECT_WAIT;
     loop {
         // Scoped so no std MutexGuard is held across an await.
         {
@@ -256,7 +275,7 @@ pub async fn get_daemon_connection(
                 return Err(err);
             }
         }
-        if std::time::Instant::now() >= deadline {
+        if Instant::now() >= deadline {
             return Err("timed out waiting for the daemon to start".into());
         }
         tokio::time::sleep(CONNECT_POLL).await;
@@ -273,45 +292,45 @@ pub(crate) fn is_listening(port: u16) -> bool {
     labalaba_daemon::infrastructure::net::is_connectable(port)
 }
 
-/// Best-effort: stop whatever Labalaba daemon is holding `port` and wait for it
-/// to free up so a fresh daemon can bind. Tries a graceful shutdown first
-/// (authenticated via the persisted token), then force-kills any lingering
-/// daemon process by image name. Never errors — if a *foreign* process keeps
-/// the port, the subsequent spawn fails loudly instead of hanging the UI.
-pub(crate) fn reclaim_port(port: u16) {
-    let _ = tauri::async_runtime::block_on(labalaba_daemon::cleanup::stop_daemon_on_port(port));
+/// Request a graceful shutdown and wait for the listener to close. A daemon
+/// that recorded its port removes the file after its server has drained.
+pub(crate) fn stop_daemon(port: u16) -> anyhow::Result<()> {
+    if !is_listening(port) {
+        return Ok(());
+    }
+    if tauri::async_runtime::block_on(labalaba_daemon::daemon_health(port)).is_none() {
+        ensure!(
+            !is_listening(port),
+            "Port {port} did not respond as a Labalaba daemon. Free the port and try again."
+        );
+        return Ok(());
+    }
 
+    let port_file = labalaba_daemon::data_dir().join("daemon.port");
+    let recorded_port = || {
+        std::fs::read_to_string(&port_file)
+            .ok()
+            .and_then(|value| value.trim().parse::<u16>().ok())
+    };
+    let wait_for_record = recorded_port() == Some(port);
+    let requested =
+        tauri::async_runtime::block_on(labalaba_daemon::cleanup::stop_daemon_on_port(port));
     if is_listening(port) {
-        force_kill_daemon();
+        requested.with_context(|| format!("Could not stop the Labalaba daemon on port {port}"))?;
+        bail!("The Labalaba daemon is still listening on port {port}. Stop it and try again.");
     }
 
-    // Wait up to ~5s for the port to actually free.
-    for _ in 0..50 {
-        if !is_listening(port) {
-            return;
+    if wait_for_record {
+        let deadline = Instant::now() + SHUTDOWN_WAIT;
+        while recorded_port() == Some(port) {
+            ensure!(
+                Instant::now() < deadline,
+                "The Labalaba daemon on port {port} is still shutting down. Wait for it to exit and try again."
+            );
+            std::thread::sleep(CONNECT_POLL);
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
-}
-
-/// Force-terminate any running Labalaba daemon by image name. Targets only the
-/// daemon binary, never an unrelated process that happens to hold the port.
-fn force_kill_daemon() {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let _ = std::process::Command::new("taskkill")
-            .args(["/IM", "labalaba-daemon.exe", "/F"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = std::process::Command::new("pkill")
-            .args(["-x", "labalaba-daemon"])
-            .output();
-    }
+    Ok(())
 }
 
 fn daemon_name() -> &'static str {
@@ -344,77 +363,38 @@ pub(crate) fn resolve_daemon_bin() -> Option<PathBuf> {
     None
 }
 
-pub fn start_or_connect_daemon() -> anyhow::Result<(DaemonConnection, Option<std::process::Child>)> {
-    let base = labalaba_daemon::data_dir();
-    let port = tauri::async_runtime::block_on(labalaba_daemon::connection_port());
+pub fn start_or_connect_daemon() -> anyhow::Result<(DaemonConnection, Option<Child>)> {
+    let deadline = Instant::now() + STARTUP_WAIT;
+    let token_path = labalaba_daemon::data_dir().join("daemon.token");
+    let active_port = tauri::async_runtime::block_on(labalaba_daemon::connection_port());
+    let version = tauri::async_runtime::block_on(labalaba_daemon::daemon_health(active_port));
+    ensure!(
+        version.is_some() || !is_listening(active_port),
+        "Port {active_port} did not respond as a Labalaba daemon. Free the port or change daemon_port in settings.yaml, then try again."
+    );
 
-    let base_url = format!("http://127.0.0.1:{port}");
-    let ws_url = format!("ws://127.0.0.1:{port}");
-
-    // Only reuse a daemon already on the port if it answers /api/health AND
-    // reports the version we bundle. Otherwise we'd risk binding the new UI to a
-    // stale, unresponsive, or older daemon left over from a previous version —
-    // e.g. one still running because the window was only closed to the tray, or
-    // one being torn down mid-upgrade. Both of those used to hang the UI.
-    let bundled_version = env!("CARGO_PKG_VERSION");
-    let mut reuse = false;
-    match probe_port(port) {
-        // Nothing holds it — go straight to spawning.
-        PortState::Free => {}
-
-        PortState::Serving => {
-            match tauri::async_runtime::block_on(labalaba_daemon::daemon_health(port)) {
-                Some(ref v) if v == bundled_version => reuse = true,
-                Some(v) => eprintln!(
-                    "daemon on port {port} reports version {v}, expected {bundled_version}; restarting it"
-                ),
-                None => eprintln!(
-                    "a process holds port {port} but /api/health did not respond; reclaiming it"
-                ),
-            }
-            if !reuse {
-                reclaim_port(port);
-            }
-        }
-
-        // Bound but refusing connections: a task is holding a dead daemon's
-        // inherited listener socket. Nothing can bind until that task dies, so
-        // spawning here would fail with an unbindable port and surface as a
-        // silent "daemon did not become reachable".
-        PortState::Blocked => {
-            let killed =
-                tauri::async_runtime::block_on(labalaba_daemon::reclaim_port_from_orphan_tasks(port));
-            if probe_port(port) == PortState::Blocked {
-                let detail = if killed.is_empty() {
-                    "no Labalaba task owns it".to_string()
-                } else {
-                    format!("it stayed blocked after killing {} orphaned task(s)", killed.len())
-                };
-                anyhow::bail!(
-                    "port {port} is bound but refusing connections and {detail} — another \
-                     application may be using it. Close it, or change daemon_port in settings."
-                );
-            }
-            if !killed.is_empty() {
-                eprintln!(
-                    "freed port {port} by killing {} orphaned task process(es) left by a \
-                     previous daemon",
-                    killed.len()
-                );
-            }
-        }
-    }
-
-    let child = if reuse {
-        None
+    let (port, token, child) = if version.as_deref() == Some(BUNDLED_VERSION) {
+        (active_port, read_token_with_retry(&token_path)?, None)
     } else {
+        // A saved port change takes effect when the replacement starts.
+        let port = tauri::async_runtime::block_on(labalaba_daemon::load_settings())
+            .0
+            .daemon_port;
         let bin = resolve_daemon_bin().ok_or_else(|| {
             anyhow::anyhow!(
                 "daemon binary not found; set LABALABA_DAEMON_BIN or place labalaba-daemon next to the app"
             )
         })?;
+        if let Some(version) = version {
+            eprintln!(
+                "daemon on port {active_port} reports version {version}, expected {BUNDLED_VERSION}"
+            );
+            stop_daemon_for_replacement(active_port, port)?;
+        }
 
-        let mut cmd = std::process::Command::new(bin);
+        ensure_spawn_port_available(port)?;
+
+        let mut cmd = Command::new(bin);
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
@@ -422,49 +402,24 @@ pub fn start_or_connect_daemon() -> anyhow::Result<(DaemonConnection, Option<std
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = cmd.spawn()?;
-
-        let mut ready = false;
-        for _ in 0..50 {
-            std::thread::sleep(Duration::from_millis(100));
-            if is_listening(port) {
-                ready = true;
-                break;
+        let token = match wait_for_daemon(&mut child, port, deadline)
+            .and_then(|()| read_token_with_retry(&token_path))
+        {
+            Ok(token) => token,
+            Err(err) => {
+                // Reap only the child created by this startup attempt.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
             }
-        }
-        if !ready {
-            // `Child::drop` does not kill the process. Leaving it would let a
-            // daemon we've given up on keep initialising and bind the port
-            // behind our back, so every failed launch would strand one more.
-            let _ = child.kill();
-            let _ = child.wait();
-            anyhow::bail!("daemon did not become reachable on port {port} within 5 seconds");
-        }
-
-        Some(child)
+        };
+        (port, token, Some(child))
     };
-
-    let token_path = base.join("daemon.token");
-    let token = read_token_with_retry(&token_path).map_err(|_| {
-        if child.is_none() {
-            // We didn't spawn it: something else is on the port but there's no
-            // daemon token — likely a foreign process, not the Labalaba daemon.
-            anyhow::anyhow!(
-                "a process is already listening on 127.0.0.1:{port} but no Labalaba daemon token \
-                 was found at {} — that port may be in use by another application",
-                token_path.display()
-            )
-        } else {
-            anyhow::anyhow!(
-                "the daemon started but its token file did not appear at {}",
-                token_path.display()
-            )
-        }
-    })?;
 
     Ok((
         DaemonConnection {
-            base_url,
-            ws_url,
+            base_url: format!("http://127.0.0.1:{port}"),
+            ws_url: format!("ws://127.0.0.1:{port}"),
             token,
             port,
         },
@@ -472,7 +427,49 @@ pub fn start_or_connect_daemon() -> anyhow::Result<(DaemonConnection, Option<std
     ))
 }
 
-fn read_token_with_retry(path: &std::path::Path) -> anyhow::Result<String> {
+fn stop_daemon_for_replacement(active_port: u16, configured_port: u16) -> anyhow::Result<()> {
+    if configured_port != active_port {
+        ensure_spawn_port_available(configured_port)?;
+    }
+    stop_daemon(active_port)
+}
+
+fn ensure_spawn_port_available(port: u16) -> anyhow::Result<()> {
+    match probe_port(port) {
+        PortState::Free => Ok(()),
+        PortState::Serving => bail!(
+            "Port {port} is in use. Free the port or change daemon_port in settings.yaml, then try again."
+        ),
+        PortState::Blocked => bail!(
+            "Port {port} is reserved but refusing connections. A running task may still hold the listener from an earlier daemon. Set daemon_port to a free port in settings.yaml and restart Labalaba."
+        ),
+    }
+}
+
+fn wait_for_daemon(child: &mut Child, port: u16, deadline: Instant) -> anyhow::Result<()> {
+    while Instant::now() < deadline {
+        let version = tauri::async_runtime::block_on(async {
+            tokio::time::timeout_at(deadline.into(), labalaba_daemon::daemon_health(port))
+                .await
+                .ok()
+                .flatten()
+        });
+        if let Some(status) = child.try_wait()? {
+            bail!("The Labalaba daemon exited during startup ({status}) on port {port}.");
+        }
+        if let Some(version) = version {
+            ensure!(
+                version == BUNDLED_VERSION,
+                "The daemon on port {port} reports version {version}. This GUI requires version {BUNDLED_VERSION}."
+            );
+            return Ok(());
+        }
+        std::thread::sleep(CONNECT_POLL);
+    }
+    bail!("The Labalaba daemon did not become ready on port {port}.");
+}
+
+fn read_token_with_retry(path: &Path) -> anyhow::Result<String> {
     for _ in 0..10 {
         if let Ok(content) = std::fs::read_to_string(path) {
             let trimmed = content.trim().to_string();
@@ -507,5 +504,65 @@ mod tests {
         let connection = state.connection.lock().unwrap();
         assert_eq!(connection.as_ref().unwrap().token, "current-token");
         assert!(state.child.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn occupied_port_prevents_a_spawn() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let err = ensure_spawn_port_available(port).unwrap_err();
+
+        assert!(err.to_string().contains(&format!("Port {port} is in use")));
+        assert!(is_listening(port));
+    }
+
+    #[test]
+    fn occupied_replacement_port_keeps_the_active_daemon() {
+        let active = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let configured = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let active_port = active.local_addr().unwrap().port();
+        let configured_port = configured.local_addr().unwrap().port();
+
+        let err = stop_daemon_for_replacement(active_port, configured_port).unwrap_err();
+
+        assert!(err
+            .to_string()
+            .contains(&format!("Port {configured_port} is in use")));
+        assert!(is_listening(active_port));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawned_daemon_requires_the_bundled_version() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut child = Command::new("sleep").arg("10").spawn().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request_line = String::new();
+            BufReader::new(&stream)
+                .read_line(&mut request_line)
+                .unwrap();
+            assert!(request_line.starts_with("GET /api/health "));
+            let body = r#"{"data":{"version":"0.0.0"}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+
+        let result = wait_for_daemon(&mut child, port, Instant::now() + Duration::from_secs(3));
+        let _ = child.kill();
+        child.wait().unwrap();
+
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("reports version 0.0.0"));
+        assert!(err.contains(&format!("requires version {BUNDLED_VERSION}")));
+        server.join().unwrap();
     }
 }

@@ -190,3 +190,57 @@ fn version_and_update_options_work_without_a_daemon() {
     assert!(!app.0.path().join("daemon.token").exists());
     assert!(!app.0.path().join("daemon.port").exists());
 }
+
+#[test]
+fn daemon_upgrade_recovers_the_same_process_and_resumes_monitoring() {
+    use std::time::{Duration, Instant};
+
+    let app = Sandbox::new();
+    app.json(&["daemon", "start"]);
+    // Use a bounded workload that stays alive after losing its terminal.
+    #[cfg(unix)]
+    let command = ["/bin/sh", "-c", "trap '' HUP; echo ready; sleep 40"];
+    #[cfg(windows)]
+    let command = [
+        "powershell.exe",
+        "-NoProfile",
+        "-Command",
+        "Write-Output ready; Start-Sleep 40",
+    ];
+    let mut args = vec!["add", "survivor", "--"];
+    args.extend(command);
+    app.json(&args);
+    let original = app.json(&["start", "survivor"])["pid"].clone();
+    assert!(original.is_number());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app
+        .json(&["logs", "survivor"])
+        .to_string()
+        .contains("ready")
+    {
+        assert!(Instant::now() < deadline, "test task did not start");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    app.json(&["daemon", "stop"]);
+    app.json(&["daemon", "start"]);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let task = app.json(&["status", "survivor"]);
+        assert_eq!(task["status"], "running");
+        assert_eq!(task["pid"], original);
+        if task["memory_bytes"].as_u64().unwrap_or_default() > 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "resource sampling did not resume"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(app
+        .error(&["start", "survivor"])
+        .contains("already running"));
+    app.json(&["stop", "survivor"]);
+    assert_eq!(app.json(&["status", "survivor"])["status"], "stopped");
+}

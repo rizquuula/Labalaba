@@ -157,7 +157,7 @@
         
         {#if $selfUpdate && $installPhase !== 'error'}
           <p class="update-warning">
-            Installing stops every running task and restarts Labalaba.
+            Labalaba will restart and reconnect to surviving tasks. Live logs resume when you restart each task.
           </p>
         {/if}
 

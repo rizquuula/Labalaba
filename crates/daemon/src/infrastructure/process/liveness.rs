@@ -1,22 +1,32 @@
 //! PID liveness checks with best-effort identity verification.
 //!
-//! A bare `kill(pid, 0)` (Unix) or substring match on `tasklist` output
-//! (Windows) is unsafe: PIDs are recycled, so a dead task's stale PID can
-//! match an unrelated live process. Recovery would then mark the task Running
-//! and a later Stop would kill the stranger. These helpers compare the live
-//! process against the task's *expected* executable name and, when identity
-//! cannot be established, treat the process as NOT ours (conservative: better
-//! to mark Crashed than to later kill an unrelated process).
+//! PIDs are recycled, so a stale PID can refer to an unrelated process.
+//! Wherever the platform exposes an executable name, these helpers compare
+//! it against the task's expected name before confirming ownership.
 
 use crate::domain::task::entity::Task;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProcessState {
+    Alive,
+    /// The process has exited, or the PID belongs to a different executable.
+    Gone,
+    /// The operating system did not provide enough information to verify the process.
+    Unknown,
+}
+
 /// The executable name we expect the OS process backing a task to report.
 ///
-/// For a runner-prefixed task (e.g. `runner_prefix = "uv run"`) the actual
-/// process image is the runner's first token (`uv`), not the script. Otherwise
-/// it is the task's `executable`. Returned value is the file *stem* (no
-/// directory, no extension) for cross-platform comparison.
+/// Windows administrator tasks record the PowerShell wrapper's PID. Other
+/// tasks record the PID of the runner's first token (`uv` for `uv run`) or the
+/// task's `executable`. Return the file stem for comparison.
 pub fn expected_process_stem(task: &Task) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    if task.run_as_admin {
+        // The recorded PID belongs to the PowerShell wrapper awaiting the elevated task.
+        return Some("powershell".to_owned());
+    }
+
     let raw = match task.runner_prefix.as_deref() {
         Some(prefix) => prefix.split_whitespace().next().map(str::to_string),
         None => None,
@@ -48,40 +58,67 @@ fn file_stem(raw: &str) -> Option<String> {
     }
 }
 
-/// Check whether `pid` is alive AND (best effort) belongs to `task`.
-///
-/// `expected_stem` is the value of [`expected_process_stem`] for the task,
-/// computed once by the caller. When it is `None` (no usable name) we fall
-/// back to a plain liveness check, since there is nothing to compare against.
-///
-/// Windows answers liveness and identity from a single `tasklist` spawn: the
-/// query already returns the image name. Spawning it twice doubled the cost of
-/// startup recovery — which runs before the daemon binds its port — and of every
-/// recovery watcher poll thereafter.
-#[cfg(target_os = "windows")]
+/// Require a confirmed live process for an operation that acts on its PID.
 pub fn is_task_process_alive(pid: u32, expected_stem: Option<&str>) -> bool {
-    let Some(image_name) = query_tasklist(pid) else {
-        return false;
+    task_process_state(pid, expected_stem) == ProcessState::Alive
+}
+
+/// Check whether `pid` is alive and belongs to the expected executable.
+/// Pass `None` to check liveness alone.
+#[cfg(target_os = "windows")]
+pub fn task_process_state(pid: u32, expected_stem: Option<&str>) -> ProcessState {
+    use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{
+        GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
-    match expected_stem {
-        Some(stem) => image_name_matches(&image_name, stem),
-        None => true,
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    };
+
+    // Open one process object so the image query and wait use the same identity.
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        )
+    };
+    if handle.is_null() {
+        return match unsafe { GetLastError() } {
+            ERROR_INVALID_PARAMETER => ProcessState::Gone,
+            _ => ProcessState::Unknown,
+        };
+    }
+    // SAFETY: OpenProcess succeeded and transferred ownership of this handle.
+    let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+
+    let identity_matches = match expected_stem {
+        Some(stem) => query_process_identity(handle.as_handle(), stem),
+        None => Some(true),
+    };
+
+    // A process handle becomes signaled on exit, regardless of the exit code.
+    match unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } {
+        WAIT_OBJECT_0 => ProcessState::Gone,
+        WAIT_TIMEOUT => match identity_matches {
+            Some(true) => ProcessState::Alive,
+            Some(false) => ProcessState::Gone,
+            None => ProcessState::Unknown,
+        },
+        _ => ProcessState::Unknown,
     }
 }
 
-/// Check whether `pid` is alive AND (best effort) belongs to `task`.
-///
-/// `expected_stem` is the value of [`expected_process_stem`] for the task,
-/// computed once by the caller. When it is `None` (no usable name) we fall
-/// back to a plain liveness check, since there is nothing to compare against.
+/// Check whether `pid` is alive and belongs to the expected executable.
+/// Pass `None` to check liveness alone.
 #[cfg(not(target_os = "windows"))]
-pub fn is_task_process_alive(pid: u32, expected_stem: Option<&str>) -> bool {
+pub fn task_process_state(pid: u32, expected_stem: Option<&str>) -> ProcessState {
     if !pid_is_alive(pid) {
-        return false;
+        return ProcessState::Gone;
     }
     match expected_stem {
-        Some(stem) => process_identity_matches(pid, stem),
-        None => true,
+        Some(stem) if !process_identity_matches(pid, stem) => ProcessState::Gone,
+        _ => ProcessState::Alive,
     }
 }
 
@@ -96,9 +133,7 @@ fn pid_is_alive(pid: u32) -> bool {
 #[cfg(target_os = "linux")]
 fn process_identity_matches(pid: u32, expected_stem: &str) -> bool {
     match read_proc_identity(pid) {
-        Some(idents) => idents
-            .iter()
-            .any(|name| comm_matches(name, expected_stem)),
+        Some(idents) => idents.iter().any(|name| comm_matches(name, expected_stem)),
         // /proc should exist on Linux; if we genuinely can't read it, be
         // conservative and disown the process.
         None => false,
@@ -112,78 +147,50 @@ fn process_identity_matches(_pid: u32, _expected_stem: &str) -> bool {
     true
 }
 
-/// Run `tasklist /FI "PID eq {pid}" /FO CSV /NH` and return the image name for
-/// an exact PID match, or `None` if the PID is absent.
 #[cfg(target_os = "windows")]
-fn query_tasklist(pid: u32) -> Option<String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-    let output = Command::new("tasklist")
-        .args([
-            "/FI",
-            &format!("PID eq {}", pid),
-            "/FO",
-            "CSV",
-            "/NH",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_tasklist_csv(&stdout, pid)
-}
+fn query_process_identity(
+    handle: std::os::windows::io::BorrowedHandle<'_>,
+    expected_stem: &str,
+) -> Option<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Threading::{
+        QueryFullProcessImageNameW, PROCESS_NAME_NATIVE, PROCESS_NAME_WIN32,
+    };
 
-/// Parse `tasklist` CSV output, returning the image name whose PID column
-/// *exactly* equals `pid`. Returns `None` if no row matches (e.g. the
-/// "INFO: No tasks..." banner tasklist prints when the filter matches nothing).
-///
-/// CSV columns: "Image Name","PID","Session Name","Session#","Mem Usage".
-#[cfg(target_os = "windows")]
-fn parse_tasklist_csv(stdout: &str, pid: u32) -> Option<String> {
-    for line in stdout.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
+    // Allow extended-length paths and their terminating NUL.
+    let mut image = vec![0u16; 32_768];
+    let mut query_matches = |format| {
+        let mut len = image.len() as u32;
+        // SAFETY: The handle is valid and the buffer holds len UTF-16 units.
+        if unsafe {
+            QueryFullProcessImageNameW(handle.as_raw_handle(), format, image.as_mut_ptr(), &mut len)
+        } == 0
+            || len == 0
+        {
+            return None;
         }
-        let fields: Vec<String> = parse_csv_fields(line);
-        if fields.len() < 2 {
-            continue;
-        }
-        if fields[1].trim().parse::<u32>().ok() == Some(pid) {
-            return Some(fields[0].trim().to_string());
-        }
+
+        let image = String::from_utf16(image.get(..len as usize)?).ok()?;
+        Some(image_name_matches(&image, expected_stem))
+    };
+
+    let win32_matches = query_matches(PROCESS_NAME_WIN32);
+    if win32_matches == Some(true) {
+        return Some(true);
     }
-    None
-}
 
-/// Minimal CSV field splitter for tasklist's quoted-comma format. tasklist
-/// quotes every field and does not embed quotes, so a simple state machine
-/// suffices (no escaped-quote handling needed).
-#[cfg(target_os = "windows")]
-fn parse_csv_fields(line: &str) -> Vec<String> {
-    let mut fields = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    for ch in line.chars() {
-        match ch {
-            '"' => in_quotes = !in_quotes,
-            ',' if !in_quotes => {
-                fields.push(std::mem::take(&mut current));
-            }
-            _ => current.push(ch),
-        }
+    // The Win32 and native paths can differ after an on-disk rename.
+    match (win32_matches, query_matches(PROCESS_NAME_NATIVE)) {
+        (_, Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
+        _ => None,
     }
-    fields.push(current);
-    fields
 }
 
-/// Compare a Windows image name (e.g. `python.exe`) against an expected stem
-/// (e.g. `python`), case-insensitively and ignoring the `.exe` suffix.
-#[cfg(target_os = "windows")]
+/// Compare a Windows image's file stem, ignoring ASCII case.
+#[cfg(any(target_os = "windows", test))]
 fn image_name_matches(image_name: &str, expected_stem: &str) -> bool {
-    let image_stem = file_stem(image_name).unwrap_or_else(|| image_name.to_string());
-    image_stem.eq_ignore_ascii_case(expected_stem)
+    file_stem(image_name).is_some_and(|stem| stem.eq_ignore_ascii_case(expected_stem))
 }
 
 /// Read `/proc/{pid}/comm` and the first token of `/proc/{pid}/cmdline` as
@@ -307,34 +314,51 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[test]
-    fn parse_tasklist_csv_exact_pid_no_substring() {
-        let out = "\"python.exe\",\"123\",\"Console\",\"1\",\"12,345 K\"\r\n\
-                   \"node.exe\",\"1234\",\"Console\",\"1\",\"9,000 K\"\r\n";
-        // Exact match for 123 returns python.exe, NOT node.exe (1234).
-        assert_eq!(parse_tasklist_csv(out, 123).as_deref(), Some("python.exe"));
-        assert_eq!(parse_tasklist_csv(out, 1234).as_deref(), Some("node.exe"));
-        // A pid present only as a substring (e.g. 23 inside 123/1234) must miss.
-        assert_eq!(parse_tasklist_csv(out, 23), None);
-        // The "no tasks" banner yields no match.
+    fn expected_stem_uses_admin_wrapper_instead_of_runner() {
+        let mut task = task_with(r"C:\Jobs\worker.py", Some("uv run"));
+        task.run_as_admin = true;
+        assert_eq!(expected_process_stem(&task).as_deref(), Some("powershell"));
+    }
+
+    #[test]
+    fn image_name_matches_exact_stem_in_windows_paths() {
+        assert!(image_name_matches(r"C:\Tools\Python.EXE", "python"));
+        assert!(image_name_matches(
+            r"\Device\HarddiskVolume3\Tools\Python.EXE",
+            "python"
+        ));
+        assert!(!image_name_matches(r"C:\Tools\node.exe", "python"));
+        assert!(!image_name_matches(r"C:\Tools\python.exe.old", "python"));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn task_process_state_checks_current_process_identity() {
+        let pid = std::process::id();
+        let executable = std::env::current_exe().unwrap();
+        let stem = file_stem(executable.to_str().unwrap()).unwrap();
+
+        assert_eq!(task_process_state(pid, Some(&stem)), ProcessState::Alive);
+        assert_eq!(task_process_state(pid, None), ProcessState::Alive);
         assert_eq!(
-            parse_tasklist_csv("INFO: No tasks are running which match the criteria.", 123),
-            None
+            task_process_state(pid, Some("unrelated")),
+            ProcessState::Gone
         );
+        assert!(!is_task_process_alive(pid, Some("unrelated")));
     }
 
     #[cfg(target_os = "windows")]
     #[test]
-    fn image_name_matches_ignores_exe_and_case() {
-        assert!(image_name_matches("python.exe", "python"));
-        assert!(image_name_matches("Python.EXE", "python"));
-        assert!(image_name_matches("uv.exe", "uv"));
-        assert!(!image_name_matches("node.exe", "python"));
-    }
+    fn task_process_state_reports_exited_windows_child() {
+        use std::process::{Command, Stdio};
 
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn parse_csv_fields_splits_quoted_commas() {
-        let fields = parse_csv_fields("\"a,b\",\"123\",\"c\"");
-        assert_eq!(fields, vec!["a,b".to_string(), "123".to_string(), "c".to_string()]);
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(task_process_state(pid, None), ProcessState::Gone);
     }
 }

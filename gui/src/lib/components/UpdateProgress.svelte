@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { installPhase, contentLength, downloadPct, installError } from '$lib/stores/selfUpdate';
+  import { installPhase, contentLength, downloadPct, installError, manualUpdateHint } from '$lib/stores/selfUpdate';
 </script>
 
 {#if $installPhase === 'downloading'}
@@ -19,9 +19,11 @@
     </span>
   </div>
 {:else if $installPhase === 'installing'}
-  <p class="progress-label">Stopping tasks and installing…</p>
+  <p class="progress-label">Updating the desktop app and daemon…</p>
 {:else if $installPhase === 'error'}
   <p class="update-error">Update failed: {$installError}</p>
+{:else if $manualUpdateHint}
+  <p class="progress-label">{$manualUpdateHint}</p>
 {/if}
 
 <style>

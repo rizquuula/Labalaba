@@ -29,7 +29,7 @@ A task shows **crashed** when it exits with a non-zero (error) code.
 Three common reasons:
 
 1. **The task is Run as Admin (Windows)** — When a task is elevated via UAC, its output cannot be captured by Labalaba. The logs panel will be empty. This is a Windows limitation. See [Admin Elevation](./admin-elevation.md).
-2. **The task was recovered after an app restart** — If Labalaba was closed and reopened, it can detect that a process is still running by its PID, but it cannot reach back and recapture output that was printed before the app started. New output will appear as the task continues running.
+2. **The task was recovered after an app restart** — The new daemon can monitor an existing process by PID, but the previous output stream closed with the old daemon. Restart the task when convenient to resume live logs.
 3. **The task simply hasn't printed anything yet** — Some programs buffer their output or only log after certain events. Wait a moment, or check the program's own documentation.
 
 ---

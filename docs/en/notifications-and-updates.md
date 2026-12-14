@@ -30,26 +30,23 @@ When notifications are on, you will receive an alert whenever a task:
 
 When **Auto-check for Updates** is turned on (the default), Labalaba quietly checks for a new version roughly once every 24 hours. You don't have to do anything.
 
-When a newer version is found, a **New Version Available** dialog appears showing:
+When a new release is available, the dialog shows the current version, the new version and release notes. Choose **Remind Me Later** to postpone the update.
 
-- Your current version → the available version.
-- Release notes for the new version (when provided).
-- Two buttons:
-  - **Remind Me Later** — dismisses the dialog; Labalaba will surface it again at the next check.
-  - **Download Update** — opens the GitHub release page in your browser at `https://github.com/rizquuula/labalaba/releases` so you can download the installer for your platform.
+### Updating the desktop app and daemon
 
-### Checking for updates manually
+Open **Settings → Updates → Check for Updates Now**. Install the GUI, daemon and CLI from the same release so their versions match.
 
-You can check at any time without waiting for the automatic interval:
+- For Windows NSIS, Linux AppImage and supported macOS bundles, **Install Update** verifies the download before stopping the daemon.
+- For Windows MSI, choose **View Release** or **Download Update** and use the matching MSI. Keep the original install folder and Windows account. For Debian or RPM, use the matching package through your package manager.
+- For a critical installation, back up the task and settings files first. Record running PIDs so you can compare them after the update. See the [CLI guide](./command-line.md#versions-and-desktop-updates).
 
-1. Open Settings (gear icon in the top bar).
-2. Go to the **Updates** section.
-3. Click **Check for Updates Now**.
+### What happens to running tasks
 
-The result appears inline:
+A normal daemon shutdown leaves managed processes running. The replacement daemon reads the saved PIDs, checks process identity and resumes monitoring surviving tasks. If Windows temporarily denies a lookup, the task stays in **Starting** while the daemon retries. Avoid launching another copy manually during recovery.
 
-- If an update is available: "Update available: X.Y.Z" with a **View Release** link.
-- If you are already on the latest release: "You're on the latest version (X.Y.Z)".
+Schedules and automatic restarts pause while the daemon is offline. Applications that depend on a terminal or a continuous output pipe may exit when it closes. A reboot ends running processes. Use a maintenance window if any interruption would be unacceptable.
+
+After reopening Labalaba, compare the running tasks and PIDs with the original list. A recovered task can be monitored and stopped. Its old output stream cannot be reopened. Restart that task when convenient to resume live logs.
 
 ### Turning off automatic checks
 

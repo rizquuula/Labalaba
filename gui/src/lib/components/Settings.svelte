@@ -439,7 +439,7 @@
                 {/if}
               </div>
               {#if $selfUpdate && $installPhase !== 'error'}
-                <p class="update-hint">Installing stops every running task and restarts Labalaba.</p>
+                <p class="update-hint">Labalaba will restart and reconnect to surviving tasks. Live logs resume when you restart each task.</p>
               {/if}
               <UpdateProgress />
             {:else}

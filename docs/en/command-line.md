@@ -68,7 +68,13 @@ On Windows, the CLI checks the registered install folder, stops the daemon if ne
 
 On Linux, supply the actual AppImage file. Its signature must match the CLI version and architecture. After replacement, launch the updated AppImage and refresh any CLI copy extracted from it. Restart the app after a macOS update as well.
 
-For MSI, Debian or RPM installations, use the original installer type or package manager. For a standalone CLI or an older release without a signed manifest, see the [release assets](https://github.com/rizquuula/Labalaba/releases) or rebuild from source. The CLI installs only newer stable releases.
+For Windows MSI, download the matching `.msi` from the [release assets](https://github.com/rizquuula/Labalaba/releases). The Windows package from `update --download` is an NSIS installer. For Debian or RPM installations, use the original package manager. For a standalone CLI or an older release without a signed manifest, use the release assets or rebuild from source. The CLI installs only newer stable releases.
+
+### Verify a desktop upgrade
+
+1. Before quitting Labalaba, record the PIDs from `labalaba-cli list` or the desktop app. Back up `tasks.yaml` and `settings.yaml`.
+2. For a manual Windows upgrade, choose **Quit** in the tray. If the daemon is still running, use `labalaba-cli daemon stop` from the same account before replacing files. Keep the original install folder.
+3. Reopen Labalaba under the same account. Compare `labalaba-cli version` and `labalaba-cli daemon status`, then check the PIDs with `labalaba-cli list`. If a task is still being verified, avoid starting a second copy. See [what happens to running tasks](./notifications-and-updates.md#what-happens-to-running-tasks).
 
 ## Commands
 
@@ -78,7 +84,7 @@ Use an exact, case-sensitive task name or a full task UUID. When names repeat, u
 |---|---|
 | `daemon start` | Start the companion daemon in the background or connect to the existing one. |
 | `daemon status` | Check authentication and show the running version and port. |
-| `daemon stop` | Shut down the daemon. Running tasks stay alive. Schedules, monitoring and automatic restarts pause. |
+| `daemon stop` | Shut down the daemon without sending a stop request to tasks. Schedules, monitoring and automatic restarts pause. |
 | `list` or `ls` | Print task IDs, states, process IDs and names. |
 | `status` | Count running, stopped and crashed tasks. |
 | `status TASK` | Show one task's state, executable, PID and available resource or exit information. |

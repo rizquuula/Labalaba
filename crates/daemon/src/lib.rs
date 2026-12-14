@@ -5,7 +5,7 @@ pub mod interface;
 pub mod cleanup;
 
 pub use cleanup::{
-    cleanup, daemon_health, purge_user_data, reclaim_port_from_orphan_tasks, stop_running_daemon,
+    cleanup, daemon_health, purge_user_data, stop_running_daemon,
 };
 
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use labalaba_shared::task::TaskId;
 use infrastructure::{
     persistence::yaml_repository::YamlTaskRepository,
     process::spawner::OsProcessSpawner,
-    process::liveness::{expected_process_stem, is_task_process_alive},
+    process::liveness::{expected_process_stem, is_task_process_alive, task_process_state, ProcessState},
     scheduler::cron_scheduler::CronScheduler,
     updater::github_updater::GithubUpdater,
     state::AppState,
@@ -532,58 +532,89 @@ pub async fn recover_task_states(state: Arc<AppState>) {
             continue;
         }
 
-        let expected_stem = expected_process_stem(&task);
-        let original_pids = task.pids.clone();
-        let alive_pids = prune_pids(&original_pids, |pid| {
-            is_process_running(pid, expected_stem.as_deref())
-        });
-
-        // Prune the persisted PID list down to verified-alive PIDs so a later
-        // Stop never targets a dead or recycled (foreign) PID. Tasks with no
-        // survivors get pids = [] persisted.
-        if alive_pids != original_pids {
-            let pruned = alive_pids.clone();
-            if let Err(e) = state
-                .task_repo
-                .update_pids(&task.id, Box::new(move |_| pruned))
-                .await
-            {
-                tracing::warn!("Failed to prune stale PIDs for task {}: {}", task.id, e);
-            }
-        }
-
-        {
-            let mut states = state.runtime_states.write().await;
-            let rt = states.entry(task.id.clone()).or_default();
-            if let Some(&pid) = alive_pids.first() {
-                rt.mark_running(pid);
-            } else {
-                rt.mark_crashed(None);
-            }
-        }
-
-        if let Some(&pid) = alive_pids.first() {
-            tracing::info!(
-                "Recovered task {} as Running (pid {}, {} alive PID(s))",
-                task.id,
-                pid,
-                alive_pids.len()
-            );
-            tokio::spawn(recovery_exit_watcher(
-                Arc::clone(&state),
-                task.id.clone(),
-                pid,
-                expected_stem,
-                task.auto_restart,
-            ));
-        } else {
-            tracing::info!(
-                "Recovered task {} as Crashed (no alive PIDs from: {:?})",
-                task.id,
-                original_pids
-            );
+        if !try_recover_task(&state, &task).await {
+            // A lookup failure is not evidence of an exit. Reserve the task
+            // before scheduling cron jobs so nothing starts a second copy.
+            state.runtime_states.write().await.entry(task.id.clone()).or_default().mark_starting();
+            tracing::warn!("Deferring recovery of {} until its saved PIDs can be verified", task.id);
+            let state = Arc::clone(&state);
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(RECOVERY_POLL_INTERVAL_SECS)).await;
+                    match state.task_repo.find_by_id(&task.id).await {
+                        Ok(Some(current)) => {
+                            if try_recover_task(&state, &current).await {
+                                return;
+                            }
+                        }
+                        Ok(None) => return,
+                        Err(e) => tracing::warn!("Cannot reload {} for recovery: {e}", task.id),
+                    }
+                }
+            });
         }
     }
+}
+
+/// False means at least one PID could not be inspected. In that case the
+/// entire saved list stays intact until a later retry resolves its ownership.
+async fn try_recover_task(state: &Arc<AppState>, task: &domain::task::entity::Task) -> bool {
+    let expected_stem = expected_process_stem(task);
+    let original_pids = &task.pids;
+    let Some(alive_pids) = prune_pids(original_pids, |pid| {
+        task_process_state(pid, expected_stem.as_deref())
+    }) else {
+        return false;
+    };
+
+    // Prune the persisted PID list down to verified-alive PIDs so a later
+    // Stop never targets a dead or recycled (foreign) PID. Tasks with no
+    // survivors get pids = [] persisted.
+    if &alive_pids != original_pids {
+        let pruned = alive_pids.clone();
+        if let Err(e) = state
+            .task_repo
+            .update_pids(&task.id, Box::new(move |_| pruned))
+            .await
+        {
+            tracing::warn!("Failed to prune stale PIDs for task {}: {}", task.id, e);
+            return false;
+        }
+    }
+
+    {
+        let mut states = state.runtime_states.write().await;
+        let rt = states.entry(task.id.clone()).or_default();
+        if let Some(&pid) = alive_pids.first() {
+            rt.mark_running(pid);
+        } else {
+            rt.mark_crashed(None);
+        }
+    }
+
+    if let Some(&pid) = alive_pids.first() {
+        state.resource_monitor.register_task(task.id.clone(), pid).await;
+        tracing::info!(
+            "Recovered task {} as Running (pid {}, {} alive PID(s))",
+            task.id,
+            pid,
+            alive_pids.len()
+        );
+        tokio::spawn(recovery_exit_watcher(
+            Arc::clone(state),
+            task.id.clone(),
+            pid,
+            expected_stem,
+            task.auto_restart,
+        ));
+    } else {
+        tracing::info!(
+            "Recovered task {} as Crashed (no alive PIDs from: {:?})",
+            task.id,
+            original_pids
+        );
+    }
+    true
 }
 
 /// Poll a recovered process until it disappears, then mirror the StartTask exit
@@ -611,8 +642,9 @@ async fn recovery_exit_watcher(
         // Liveness first: the common case is the process is still running, and a
         // plain OS check is far cheaper than re-reading and parsing tasks.yaml.
         // The repo is only consulted once the process is found gone (below).
-        if is_process_running(pid, expected_stem.as_deref()) {
-            continue;
+        match task_process_state(pid, expected_stem.as_deref()) {
+            ProcessState::Alive | ProcessState::Unknown => continue,
+            ProcessState::Gone => {}
         }
 
         // The process is gone. Before acting, confirm we still own this PID in
@@ -641,6 +673,10 @@ async fn recovery_exit_watcher(
         let action = {
             let mut states = state.runtime_states.write().await;
             let rt = states.entry(id.clone()).or_default();
+            if rt.pid != Some(pid) {
+                return;
+            }
+            state.resource_monitor.unregister_task(&id).await;
             if rt.is_stopping_or_stopped() {
                 rt.mark_stopped(None);
                 Action::Intentional
@@ -687,8 +723,16 @@ async fn recovery_exit_watcher(
 /// Extracted so the recovery pruning logic is unit-testable without spawning
 /// real processes. Only PIDs the predicate reports alive are kept, order
 /// preserved.
-fn prune_pids<F: Fn(u32) -> bool>(original: &[u32], is_alive: F) -> Vec<u32> {
-    original.iter().copied().filter(|&pid| is_alive(pid)).collect()
+fn prune_pids(original: &[u32], inspect: impl Fn(u32) -> ProcessState) -> Option<Vec<u32>> {
+    let mut verified = Vec::new();
+    for &pid in original {
+        match inspect(pid) {
+            ProcessState::Alive => verified.push(pid),
+            ProcessState::Gone => {}
+            ProcessState::Unknown => return None,
+        }
+    }
+    Some(verified)
 }
 
 /// Delay before the first update check runs, giving the frontend time to start.
@@ -773,25 +817,37 @@ mod tests {
     use super::*;
     use crate::domain::task::repository::TaskRepository;
 
+    use ProcessState::{Alive, Gone, Unknown};
+
+    #[test]
+    fn recovery_defers_the_whole_task_on_inconclusive_lookups() {
+        assert_eq!(prune_pids(&[10, 20, 30], |pid| match pid {
+            10 => Gone,
+            20 => Alive,
+            _ => Unknown,
+        }), None);
+        assert_eq!(prune_pids(&[10], |_| Unknown), None);
+    }
+
     #[test]
     fn prune_keeps_only_alive_pids_in_order() {
         let original = vec![10, 20, 30, 40];
         // Treat even PIDs as alive.
-        let pruned = prune_pids(&original, |pid| pid % 20 == 0);
+        let pruned = prune_pids(&original, |pid| if pid % 20 == 0 { Alive } else { Gone }).unwrap();
         assert_eq!(pruned, vec![20, 40]);
     }
 
     #[test]
     fn prune_all_dead_yields_empty() {
         let original = vec![1, 2, 3];
-        let pruned = prune_pids(&original, |_| false);
+        let pruned = prune_pids(&original, |_| Gone).unwrap();
         assert!(pruned.is_empty());
     }
 
     #[test]
     fn prune_all_alive_is_identity() {
         let original = vec![5, 6, 7];
-        let pruned = prune_pids(&original, |_| true);
+        let pruned = prune_pids(&original, |_| Alive).unwrap();
         assert_eq!(pruned, original);
     }
 
@@ -827,7 +883,7 @@ mod tests {
         repo.save(&config_to_task(config)).await.unwrap();
 
         // Simulate recovery deciding only 200 is alive+ours.
-        let pruned = prune_pids(&[100, 200, 300], |pid| pid == 200);
+        let pruned = prune_pids(&[100, 200, 300], |pid| if pid == 200 { Alive } else { Gone }).unwrap();
         let to_persist = pruned.clone();
         repo.update_pids(&id, Box::new(move |_| to_persist)).await.unwrap();
 
@@ -848,7 +904,7 @@ mod tests {
         let id = config.id.clone();
         repo.save(&config_to_task(config)).await.unwrap();
 
-        let pruned = prune_pids(&[1, 2], |_| false);
+        let pruned = prune_pids(&[1, 2], |_| Gone).unwrap();
         let to_persist = pruned.clone();
         repo.update_pids(&id, Box::new(move |_| to_persist)).await.unwrap();
 

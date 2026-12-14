@@ -22,7 +22,10 @@ impl StopTask {
         // than a crash (which would otherwise trigger an auto-restart).
         {
             let mut states = self.state.runtime_states.write().await;
-            states.entry(id.clone()).or_default().mark_stopping();
+            let runtime = states.entry(id.clone()).or_default();
+            anyhow::ensure!(runtime.pid.is_some_and(|pid| task.pids.contains(&pid)),
+                "Cannot stop task {id} until its saved process has been verified");
+            runtime.mark_stopping();
         }
 
         // Kill all PIDs in the task (process tree kill)

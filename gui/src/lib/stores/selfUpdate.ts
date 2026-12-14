@@ -2,6 +2,8 @@ import { writable, derived, get } from 'svelte/store';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { invoke } from '@tauri-apps/api/core';
+import { BundleType, getBundleType } from '@tauri-apps/api/app';
+import { resetConnection } from '$lib/api/client';
 import { loadTasks } from './tasks';
 
 export type InstallPhase = 'idle' | 'downloading' | 'installing' | 'error';
@@ -15,6 +17,7 @@ export type InstallPhase = 'idle' | 'downloading' | 'installing' | 'error';
 
 /** The pending update, or null when this platform can't install in place. */
 export const selfUpdate = writable<Update | null>(null);
+export const manualUpdateHint = writable('');
 export const installPhase = writable<InstallPhase>('idle');
 export const downloaded = writable(0);
 export const contentLength = writable(0);
@@ -29,15 +32,24 @@ export const downloadPct = derived([downloaded, contentLength], ([$d, $c]) =>
   $c > 0 ? Math.min(100, Math.round(($d / $c) * 100)) : 0
 );
 
-/**
- * Ask the updater plugin whether this build can update itself in place.
- *
- * A failure is expected and not surfaced: on a .deb/.rpm install, an Intel Mac,
- * or any release without a signed manifest for this platform, `check()` throws
- * or returns null and callers fall back to linking at the release page.
- */
+/** Only offer the updater package when it matches the installed bundle. */
 export async function probeSelfUpdate(): Promise<void> {
+  if (get(installBusy)) return;
+  selfUpdate.set(null);
+  manualUpdateHint.set('');
   try {
+    const bundle = await getBundleType();
+    // The Windows updater artifact is NSIS. Mixing it with an MSI install
+    // can leave two independent installations using the same task data.
+    if (bundle === BundleType.Msi) {
+      manualUpdateHint.set('Download the matching .msi from the release page to update the desktop app and daemon together.');
+      return;
+    }
+    if (bundle === BundleType.Deb || bundle === BundleType.Rpm) {
+      manualUpdateHint.set('Use your package manager to install the matching desktop package.');
+      return;
+    }
+    if (![BundleType.Nsis, BundleType.AppImage, BundleType.App].includes(bundle)) return;
     selfUpdate.set(await check());
   } catch (e) {
     console.warn('Self-update unavailable; falling back to manual download:', e);
@@ -62,7 +74,7 @@ export async function installSelfUpdate(): Promise<void> {
   contentLength.set(0);
   installPhase.set('downloading');
 
-  let daemonStopped = false;
+  let preparationStarted = false;
   try {
     await update.download((e) => {
       switch (e.event) {
@@ -75,13 +87,10 @@ export async function installSelfUpdate(): Promise<void> {
       }
     });
 
-    // download() verifies the signature before resolving, so the update is both
-    // present and trusted by this point. Only now is it safe to stop the daemon:
-    // doing it earlier would kill the user's running tasks for an update that
-    // might never have arrived.
+    // Keep the daemon online until the plugin has verified the entire download.
     installPhase.set('installing');
+    preparationStarted = true;
     await invoke('prepare_for_update');
-    daemonStopped = true;
     await update.install();
 
     // Windows exits inside install() and never reaches this line; macOS and
@@ -91,12 +100,11 @@ export async function installSelfUpdate(): Promise<void> {
     installPhase.set('error');
     installError.set(e instanceof Error ? e.message : String(e));
 
-    // If we got as far as stopping the daemon, the user's tasks are down and
-    // the app is talking to nothing. A failed update is recoverable; leaving
-    // them with a dead process manager is not.
-    if (daemonStopped) {
+    // Reconnect even if the saved port changed while the old daemon was running.
+    if (preparationStarted) {
       try {
         await invoke('start_daemon');
+        resetConnection();
         await loadTasks();
       } catch (restartErr) {
         installError.update(

@@ -3,17 +3,18 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
 
 jobs:
   build:
+    if: github.event.created
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
     timeout-minutes: 60
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         # `updater_platform` is the key tauri-plugin-updater looks itself up by
         # in latest.json ("{os}-{arch}") — a contract, not a label we choose.
@@ -53,27 +54,28 @@ jobs:
             updater_suffix: .app.tar.gz
 
     steps:
+      - name: Check signing key before compiling
+        shell: bash
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_SIGNING_KEY" != "true" ]; then
+            echo "::error::Set TAURI_SIGNING_PRIVATE_KEY before releasing."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
 
       - name: Set version from release tag
         shell: bash
         run: |
-          VERSION="${{ github.ref_name }}"
-          VERSION="${VERSION#v}"
+          VERSION="${GITHUB_REF_NAME#v}"
           echo "Setting version to $VERSION"
-          # Update tauri.conf.json
-          cd gui/src-tauri
-          sed -i'' -e "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" tauri.conf.json
-          cat tauri.conf.json | grep version
-          cd ../..
-          # Update gui/package.json
-          cd gui
-          sed -i'' -e "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" package.json
-          cd ..
-          # Update Cargo.toml versions for gui and workspace crates
-          sed -i'' -e "0,/^version = \"[^\"]*\"/s/^version = \"[^\"]*\"/version = \"$VERSION\"/" gui/src-tauri/Cargo.toml
-          sed -i'' -e "0,/^version = \"[^\"]*\"/s/^version = \"[^\"]*\"/version = \"$VERSION\"/" crates/shared/Cargo.toml
-          sed -i'' -e "0,/^version = \"[^\"]*\"/s/^version = \"[^\"]*\"/version = \"$VERSION\"/" crates/daemon/Cargo.toml
+          # Use a backup suffix supported by both BSD and GNU sed.
+          sed -i.bak -e "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" \
+            gui/src-tauri/tauri.conf.json gui/package.json
+          sed -i.bak -e "s/^version = \"[^\"]*\"/version = \"$VERSION\"/" \
+            gui/src-tauri/Cargo.toml crates/shared/Cargo.toml crates/daemon/Cargo.toml
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
@@ -86,34 +88,30 @@ jobs:
             patchelf \
             xdg-utils
 
+      # Different release tags cannot restore one another's Actions caches.
+      # Avoid archiving and uploading each platform's build directory.
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: gui/package-lock.json
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: gui/src-tauri -> target
-          key: ${{ matrix.target }}
-
       - name: Install frontend dependencies
         working-directory: gui
-        run: npm install
+        run: npm ci --no-audit --no-fund
 
       - name: Build and stage sidecars
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          cargo build -p labalaba-daemon --release --target "$TARGET"
+          # Resolve features across the workspace so Tauri can reuse the
+          # sidecars' dependencies. Build only the two binaries it needs.
+          cargo build --workspace --bin labalaba-daemon --bin labalaba-cli --release --target "$TARGET"
           mkdir -p gui/src-tauri/binaries
           EXE_SUFFIX=""
           if [ "$RUNNER_OS" = "Windows" ]; then

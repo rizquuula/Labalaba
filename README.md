@@ -6,8 +6,6 @@
 
 **A modern, cross-platform process manager with a glassmorphism UI**
 
-[![Build](https://img.shields.io/github/actions/workflow/status/rizquuula/labalaba/build.yml?label=build&style=flat-square&logo=github)](https://github.com/rizquuula/labalaba/actions/workflows/build.yml)
-[![Test](https://img.shields.io/github/actions/workflow/status/rizquuula/labalaba/test.yml?label=test&style=flat-square&logo=github)](https://github.com/rizquuula/labalaba/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/rizquuula/labalaba?style=flat-square&color=blue)](https://github.com/rizquuula/labalaba/releases)
 [![License](https://img.shields.io/github/license/rizquuula/labalaba?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/rizquuula/labalaba?style=flat-square&color=yellow)](https://github.com/rizquuula/labalaba/stargazers)
@@ -109,10 +107,16 @@ Grab the latest release for your platform:
 git clone https://github.com/rizquuula/labalaba.git
 cd labalaba
 
-make install   # install frontend npm dependencies
-make dev       # dev mode: Tauri app + hot-reload frontend
-make build     # release build (produces installer in gui/src-tauri/target/release/bundle/)
+make install        # install frontend npm dependencies
+make dev            # run Tauri with frontend hot reload
+make release-linux  # use release-windows or release-mac on the corresponding OS
 ```
+
+### Local checks and releases
+
+Run `cargo test -p labalaba-daemon -p labalaba-shared`, `npm --prefix gui test` and `make check` locally. Use `cargo audit` with cargo-audit installed to check Rust dependencies for known advisories.
+
+GitHub Actions runs only when a new release tag matching `vMAJOR.MINOR.PATCH` is pushed (for example, `v1.2.10`). Branch pushes, pull requests and manual dispatches do not start builds. The [release workflow](.github/workflows/release.yml) publishes the draft after all five desktop targets finish and the updater manifest passes validation.
 
 ---
 

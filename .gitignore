@@ -13,8 +13,6 @@ tmp_*
 .claude
 .vscode
 
-AGENTS.md
-
 tasks.yaml
 daemon.token
 daemon.port

@@ -19,9 +19,9 @@ jobs:
         # `updater_platform` is the key tauri-plugin-updater looks itself up by
         # in latest.json ("{os}-{arch}") — a contract, not a label we choose.
         # `updater_suffix` identifies which of the bundles this target produces
-        # is the one the updater installs: NSIS on Windows (the .msi is still
-        # published for manual download, but is not the update path), AppImage
-        # on Linux (.deb/.rpm cannot self-update at all), .app.tar.gz on macOS.
+        # is the one the updater installs: NSIS by default on Windows, AppImage
+        # on Linux and .app.tar.gz on macOS. Older clients also use the
+        # installer-specific entries emitted alongside these defaults.
         include:
           - name: Windows x64
             os: windows-latest
@@ -174,64 +174,80 @@ jobs:
                  -type f -name "$1" -print
           }
 
-          # `|| true`: grep exits 1 on no match, and under `pipefail` that would
-          # abort here with no diagnostic instead of reaching the check below.
-          sigs="$(find_sigs "*${SUFFIX}.sig" | grep -F "/${TARGET}/" | sort || true)"
-          count="$(printf '%s' "$sigs" | grep -c . || true)"
-          if [ "$count" -ne 1 ]; then
-            echo "::error::expected exactly one *${SUFFIX}.sig under a ${TARGET} bundle dir, found $count"
-            echo "All signatures produced by this build:"
-            find_sigs '*.sig' || true
-            exit 1
-          fi
-
-          sig_path="$sigs"
-
-          # The asset's name on the release is NOT always the local bundle
-          # filename: tauri-action renames the macOS .app.tar.gz to carry its
-          # arch (Labalaba.app.tar.gz -> Labalaba_aarch64.app.tar.gz), which
-          # once shipped a latest.json whose darwin URL 404'd. Resolve the real
-          # name by matching our signature's *content* against the uploaded
-          # .sig assets — signatures are unique per artifact, so this can't be
-          # fooled by a rename or by another target's bundles.
           mkdir -p uploaded
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern '*.sig' --dir uploaded --clobber
-          local_sig="$(cat "$sig_path")"
-          artifact=""
-          for f in uploaded/*.sig; do
-            if [ "$(cat "$f")" = "$local_sig" ]; then
-              artifact="$(basename "${f%.sig}")"
-              break
+
+          emit_fragment() {
+            local platform="$1" suffix="$2"
+            local sigs count sig_path local_sig artifact f url
+            # `|| true`: grep exits 1 on no match, and under `pipefail` that would
+            # abort here with no diagnostic instead of reaching the check below.
+            sigs="$(find_sigs "*${suffix}.sig" | grep -F "/${TARGET}/" | sort || true)"
+            count="$(printf '%s' "$sigs" | grep -c . || true)"
+            if [ "$count" -ne 1 ]; then
+              echo "::error::expected exactly one *${suffix}.sig under a ${TARGET} bundle dir, found $count"
+              echo "All signatures produced by this build:"
+              find_sigs '*.sig' || true
+              exit 1
             fi
-          done
-          if [ -z "$artifact" ]; then
-            echo "::error::no uploaded .sig matches $(basename "$sig_path") — cannot name the asset"
-            echo "Uploaded signatures on ${TAG}:"
-            ls -1 uploaded/
-            exit 1
+
+            sig_path="$sigs"
+
+            # The asset's name on the release is NOT always the local bundle
+            # filename: tauri-action renames the macOS .app.tar.gz to carry its
+            # arch (Labalaba.app.tar.gz -> Labalaba_aarch64.app.tar.gz), which
+            # once shipped a latest.json whose darwin URL 404'd. Resolve the real
+            # name by matching our signature's *content* against the uploaded
+            # .sig assets — signatures are unique per artifact, so this can't be
+            # fooled by a rename or by another target's bundles.
+            local_sig="$(cat "$sig_path")"
+            artifact=""
+            for f in uploaded/*.sig; do
+              if [ "$(cat "$f")" = "$local_sig" ]; then
+                artifact="$(basename "${f%.sig}")"
+                break
+              fi
+            done
+            if [ -z "$artifact" ]; then
+              echo "::error::no uploaded .sig matches $(basename "$sig_path") — cannot name the asset"
+              echo "Uploaded signatures on ${TAG}:"
+              ls -1 uploaded/
+              exit 1
+            fi
+
+            # printf, not <<<: a here-string appends a newline that @uri would
+            # faithfully encode into the URL as %0A.
+            url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(printf '%s' "$artifact" | jq -sRr @uri)"
+
+            mkdir -p fragments
+            jq -n \
+              --arg k "$platform" \
+              --arg sig "$(cat "$sig_path")" \
+              --arg url "$url" \
+              '{($k): {signature: $sig, url: $url}}' \
+              > "fragments/${platform}.json"
+
+            echo "$platform -> $artifact"
+            cat "fragments/${platform}.json"
+          }
+
+          emit_fragment "$PLATFORM" "$SUFFIX"
+          # Older MSI clients try this installer-specific key before falling
+          # back to the generic Windows entry, which would install NSIS.
+          if [[ "$PLATFORM" == windows-* ]]; then
+            emit_fragment "$PLATFORM-msi" ".msi"
+          elif [[ "$PLATFORM" == linux-* ]]; then
+            # Avoid passing an AppImage to dpkg or rpm on older clients.
+            emit_fragment "$PLATFORM-deb" ".deb"
+            emit_fragment "$PLATFORM-rpm" ".rpm"
           fi
-
-          # printf, not <<<: a here-string appends a newline that @uri would
-          # faithfully encode into the URL as %0A.
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(printf '%s' "$artifact" | jq -sRr @uri)"
-
-          mkdir -p fragments
-          jq -n \
-            --arg k "$PLATFORM" \
-            --arg sig "$(cat "$sig_path")" \
-            --arg url "$url" \
-            '{($k): {signature: $sig, url: $url}}' \
-            > "fragments/${PLATFORM}.json"
-
-          echo "$PLATFORM -> $artifact"
-          cat "fragments/${PLATFORM}.json"
 
       - name: Upload updater manifest fragment
         uses: actions/upload-artifact@v4
         with:
           name: updater-fragment-${{ matrix.updater_platform }}
-          path: fragments/${{ matrix.updater_platform }}.json
+          path: fragments/*.json
           retention-days: 1
           if-no-files-found: error
 
@@ -261,7 +277,12 @@ jobs:
 
           # darwin-x86_64 is absent on purpose: Intel Mac is not in the build
           # matrix, so those users keep the manual download link.
-          EXPECTED=(windows-x86_64 windows-i686 linux-x86_64 linux-aarch64 darwin-aarch64)
+          EXPECTED=(
+            windows-x86_64 windows-i686 windows-x86_64-msi windows-i686-msi
+            linux-x86_64 linux-x86_64-deb linux-x86_64-rpm
+            linux-aarch64 linux-aarch64-deb linux-aarch64-rpm
+            darwin-aarch64
+          )
 
           missing=0
           for key in "${EXPECTED[@]}"; do

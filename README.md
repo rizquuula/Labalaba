@@ -7,10 +7,11 @@
 **Manage processes from your desktop or terminal on Windows, Linux and macOS.**
 
 [![Latest release](https://img.shields.io/github/v/release/rizquuula/Labalaba?style=flat-square&color=4055cc)](https://github.com/rizquuula/Labalaba/releases/latest)
+[![Release asset downloads](https://img.shields.io/github/downloads/rizquuula/Labalaba/total?style=flat-square&label=asset%20downloads&color=286797)](https://github.com/rizquuula/Labalaba/releases "Includes packages, signatures and update manifests across releases")
 [![License](https://img.shields.io/badge/license-MIT-168264?style=flat-square)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-35415a?style=flat-square)](https://rizquuula.github.io/Labalaba/)
 
-[**Download**](https://github.com/rizquuula/Labalaba/releases/latest) · [**Documentation**](https://rizquuula.github.io/Labalaba/) · [CLI reference](docs/en/command-line.md) · [Report an issue](https://github.com/rizquuula/Labalaba/issues)
+[**Download**](https://github.com/rizquuula/Labalaba/releases/latest) · [**Documentation**](https://rizquuula.github.io/Labalaba/) · [CLI reference](docs/en/command-line.md) · [Contribute](CONTRIBUTING.md) · [Report an issue](https://github.com/rizquuula/Labalaba/issues)
 
 </div>
 
@@ -33,7 +34,7 @@ Choose a package from the [latest release](https://github.com/rizquuula/Labalaba
 | Linux | x64 or ARM64 | `.AppImage`, `.deb` or `.rpm` |
 | macOS | Apple silicon | `.dmg` |
 
-The CLI is bundled in current source builds. **Release v1.2.10 predates the CLI.** If your installation lacks `labalaba-cli`, [build the two command-line tools](#build-from-source) or install a newer release that includes them.
+Using v1.2.10 or earlier? Those packages predate the CLI. To use the terminal examples, [build the CLI and daemon](#build-from-source) or install a newer package that includes both.
 
 ## Run your first task
 
@@ -108,6 +109,8 @@ cargo build --locked --release -p labalaba-daemon --bins
 Keep the two executables together in `target/release/`. For the desktop app, install Node.js 22, npm, Make and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), then run `make install` and `make dev` from a POSIX shell.
 
 ## Contribute
+
+Start with the [contributor guide](CONTRIBUTING.md) to report a bug or prepare a pull request. For a suspected vulnerability, follow the [private reporting instructions](SECURITY.md).
 
 The desktop app uses Tauri, SvelteKit and TypeScript. The Rust daemon serves a [local HTTP and WebSocket API](docs/en/api.md) on `127.0.0.1`. The [development guide](docs/en/development.md) covers project structure, local tests and pull requests. To improve a guide, edit [the Markdown sources](docs/README.md).
 

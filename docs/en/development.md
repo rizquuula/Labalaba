@@ -60,7 +60,11 @@ npm --prefix gui run build
 
 For a daemon-only change, use `cargo test --locked -p labalaba-daemon -p labalaba-shared`. For documentation changes, follow the [site build instructions](https://github.com/rizquuula/Labalaba/blob/main/docs/README.md).
 
-Include reproduction steps, platform, expected behavior and the checks you ran in a pull request. Remove tokens, environment values and private paths from logs or screenshots.
+## Report a problem or submit a change
+
+See the [contributor guide](https://github.com/rizquuula/Labalaba/blob/main/CONTRIBUTING.md) for bug reports and pull requests. Include reproduction steps, the platform, expected behavior and the checks you ran. Remove tokens, command arguments, environment values and private paths from logs or screenshots.
+
+For suspected vulnerabilities, use the [private reporting channel](https://github.com/rizquuula/Labalaba/security/advisories/new). The [security policy](https://github.com/rizquuula/Labalaba/blob/main/SECURITY.md) explains what to include.
 
 ## Release process
 
